@@ -24,7 +24,8 @@ const { app, db } = await buildApp();
 let browser;
 let proxy;
 try {
-  db.exec(`INSERT INTO assets (symbol, type, qty) VALUES ('RD66', 'reksadana', '1');
+  db.exec(`INSERT INTO assets (symbol, type, qty) VALUES ('RD66', 'reksadana', '1'), ('BBCA.JK', 'saham', '10');
+    INSERT INTO accounts (name, type, balance_idr) VALUES ('Bank uji', 'bank', 100000);
     INSERT INTO wallets (id, label, address, network_type) VALUES (1, 'Wallet uji', 'fixture', 'solana');
     INSERT INTO lp_positions (wallet_id, pool_address, chain_id, protocol, pair, position_value_usd, unclaimed_fees_usd)
       VALUES (1, 'fixture-pool', 'solana', 'Meteora DLMM', 'TEST/USDC', 100, 2);
@@ -92,7 +93,7 @@ try {
 
   await page.locator('[data-valuation-coverage]').filter({ hasText: 'Valuasi sebagian' }).waitFor();
   assert.ok(sseClientCount() > 0, 'home should have a live update connection');
-  db.exec("INSERT INTO price_cache (symbol, price_idr, source) VALUES ('RD66', 1000, 'manual')");
+  db.exec("INSERT INTO price_cache (symbol, price_idr, source) VALUES ('RD66', 1000, 'manual'), ('BBCA.JK', 1000, 'manual')");
   emitLivePortfolio(getUnifiedPortfolio(db, undefined, { readOnly: true }));
   await page.locator('[data-valuation-coverage]').waitFor({ state: 'hidden' });
 
@@ -104,7 +105,41 @@ try {
   await page.locator('#btn-privat').click();
   await monitor.getByText('•••', { exact: true }).waitFor();
   assert.doesNotMatch(await monitor.innerText(), /0\.12345/);
-  console.log('Chromium passed: PWA release switch, API cache, live valuation and private DLMM fees');
+
+  await page.locator('[data-position-tab=assets]').click();
+  const dialog = page.getByRole('dialog', { name: 'Withdraw' });
+  let bankBalance = 100000;
+  for (const { symbol, type, qty, remaining, fromDetail } of [
+    { symbol: 'RD66', type: 'reksadana', qty: '0,25', remaining: '0.75', fromDetail: true },
+    { symbol: 'BBCA.JK', type: 'saham', qty: '2', remaining: '8', fromDetail: false },
+  ]) {
+    if (fromDetail) {
+      await page.locator(`[data-edit="${symbol}"]:visible`).click();
+      await page.getByRole('dialog', { name: `Detail ${symbol}` }).getByRole('button', { name: 'Withdraw' }).click();
+      await dialog.locator('#w-asset').locator(`option[value="manual:${symbol}"]`).waitFor({ state: 'attached' });
+      assert.equal(await dialog.locator('#w-asset').inputValue(), `manual:${symbol}`);
+    } else {
+      await page.locator('#btn-withdraw').click();
+      await dialog.getByLabel('Jenis aset').selectOption(type);
+      await dialog.getByLabel('Aset', { exact: true }).selectOption(`manual:${symbol}`);
+    }
+    await dialog.getByLabel('Rekening tujuan').selectOption({ label: 'Bank uji' });
+    await dialog.getByRole('button', { name: 'Withdraw' }).click();
+    await dialog.getByRole('status').getByText('Isi jumlah yang dicairkan.').waitFor({ timeout: 3000 });
+    await dialog.getByLabel('Jumlah yang dicairkan').fill(qty);
+    await dialog.getByLabel('Rupiah bersih yang diterima').fill('10.500');
+    const saved = page.waitForResponse((res) => res.url().endsWith('/api/portfolio/withdrawals') && res.request().method() === 'POST');
+    await dialog.getByRole('button', { name: 'Withdraw' }).click();
+    assert.equal((await saved).status(), 201);
+    await dialog.waitFor({ state: 'hidden' });
+    bankBalance += 10500;
+    assert.equal(db.prepare('SELECT balance_idr FROM accounts WHERE name = ?').get('Bank uji').balance_idr, bankBalance);
+    await page.locator(`[data-edit="${symbol}"]:visible`).click();
+    const detail = page.getByRole('dialog', { name: `Detail ${symbol}` });
+    await detail.getByText(remaining, { exact: true }).waitFor();
+    await detail.getByRole('button', { name: 'Tutup' }).click();
+  }
+  console.log('Chromium passed: PWA release switch, API cache, live valuation, private DLMM fees and investment withdrawals');
 } finally {
   await browser?.close();
   if (proxy) await new Promise((resolve) => proxy.close(resolve));

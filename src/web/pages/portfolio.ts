@@ -655,11 +655,11 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
         <label for="w-qty">Jumlah yang dicairkan</label><input id="w-qty" inputmode="decimal" maxlength="40" required disabled />
       </div>
       <p class="muted" id="w-wallet" hidden>Jumlah token mengikuti sinkronisasi wallet.</p>
-      <label for="w-amount">Rupiah bersih yang diterima</label><input id="w-amount" type="number" min="1" step="1" inputmode="numeric" required />
+      <label for="w-amount">Rupiah bersih yang diterima</label><input id="w-amount" inputmode="numeric" placeholder="Contoh: 10.500" required />
       <label for="w-bank">Rekening tujuan</label><select id="w-bank" required disabled><option value="">Memuat rekening…</option></select>
       ${occurredAtField()}
       <label for="w-note">Catatan (opsional)</label><input id="w-note" maxlength="500" />
-      <p class="muted" id="w-status" role="status" hidden></p>
+      <p class="muted" id="w-status" role="status"></p>
       <button type="submit" class="btn-primary" id="w-save" disabled>Withdraw</button>
     </form>`);
   const form = body.querySelector<HTMLFormElement>('#withdraw-form')!;
@@ -668,6 +668,7 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
   const units = form.querySelector<HTMLElement>('#w-units')!;
   const qty = form.querySelector<HTMLInputElement>('#w-qty')!;
   const walletHint = form.querySelector<HTMLElement>('#w-wallet')!;
+  const amount = form.querySelector<HTMLInputElement>('#w-amount')!;
   const bank = form.querySelector<HTMLSelectElement>('#w-bank')!;
   const save = form.querySelector<HTMLButtonElement>('#w-save')!;
   const status = form.querySelector<HTMLElement>('#w-status')!;
@@ -675,7 +676,7 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
   let submitting = false;
   const assetKey = (a: WithdrawalAsset) => `${a.source}:${a.key}`;
   const selectedAsset = () => assets.find((a) => assetKey(a) === asset.value);
-  const updateSave = () => { save.disabled = submitting || !selectedAsset() || !bank.value; };
+  const updateSave = () => { save.disabled = submitting || type.disabled || bank.disabled; };
   const updateAsset = () => {
     const selected = selectedAsset();
     const manual = selected?.source === 'manual' ? selected : undefined;
@@ -701,13 +702,18 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
     updateAsset();
   };
   const input = (id: string) => form.querySelector<HTMLInputElement>(id)!.value.trim();
-  const showError = (message: string) => {
-    status.textContent = message;
-    status.hidden = false;
-  };
+  const setStatus = (message: string) => { status.textContent = message; };
+  form.addEventListener('invalid', (event) => {
+    const field = event.target as HTMLInputElement | HTMLSelectElement;
+    if (field !== form.querySelector(':invalid')) return;
+    const label = field.labels?.[0]?.textContent?.toLowerCase();
+    setStatus(field.validity.valueMissing && label
+      ? `${field instanceof HTMLSelectElement ? 'Pilih' : 'Isi'} ${label}.`
+      : field.validationMessage);
+  }, true);
   type.onchange = () => updateChoices();
   asset.onchange = updateAsset;
-  bank.onchange = updateSave;
+  form.addEventListener('input', () => { if (!submitting) setStatus(''); });
   void Promise.all([api.get('/api/portfolio/withdrawal-assets'), api.get('/api/accounts')]).then(([assetData, accountData]) => {
     assets = (assetData as WithdrawalAsset[]).sort((a, b) => a.symbol.localeCompare(b.symbol));
     type.replaceChildren(new Option(assets.length ? 'Pilih jenis aset' : 'Belum ada aset yang bisa dicairkan', ''));
@@ -727,28 +733,39 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
   }).catch((err: Error) => {
     type.replaceChildren(new Option('Gagal memuat aset', ''));
     bank.replaceChildren(new Option('Rekening belum tersedia', ''));
-    showError(err.message);
+    setStatus(err.message);
   });
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (save.disabled) return;
     const selected = selectedAsset();
-    if (save.disabled || !selected) return;
+    if (!selected) {
+      setStatus('Pilih aset yang ingin dicairkan.');
+      return;
+    }
+    const rupiah = amount.value.trim();
+    const amountIdr = Number(rupiah.replaceAll('.', ''));
+    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(rupiah) || !Number.isSafeInteger(amountIdr) || amountIdr <= 0) {
+      setStatus('Masukkan rupiah bulat lebih dari 0, misalnya 10.500.');
+      amount.focus();
+      return;
+    }
     submitting = true;
     updateSave();
     save.classList.add('btn-loading');
-    status.hidden = true;
+    setStatus('Menyimpan pencairan…');
     try {
       await api.post('/api/portfolio/withdrawals', {
         source: selected.source,
         symbol: selected.symbol,
         ...(selected.source === 'manual' ? { qty: qty.value.trim().replace(',', '.') } : { asset_key: selected.key }),
-        amount_idr: Number(input('#w-amount')),
+        amount_idr: amountIdr,
         account_id: Number(bank.value),
         note: input('#w-note'),
         occurred_at: readOccurredAt(body),
       });
     } catch (err) {
-      showError((err as Error).message);
+      setStatus((err as Error).message);
       submitting = false;
       updateSave();
       save.classList.remove('btn-loading');
