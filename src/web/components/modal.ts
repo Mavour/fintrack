@@ -203,6 +203,73 @@ export function wireCatOptions(body: HTMLElement): void {
     status.textContent = 'Kategori tersimpan belum dapat dimuat. Buka ulang formulir untuk mencoba lagi.';
   });
 }
+
+export function wireTxNotes(body: HTMLElement): void {
+  const kind = body.querySelector<HTMLInputElement | HTMLSelectElement>('#f-kind')!;
+  const field = body.querySelector<HTMLElement>('#f-note-field')!;
+  const input = field.querySelector<HTMLInputElement>('#f-note')!;
+  const suggestions = field.querySelector<HTMLElement>('#f-note-suggestions')!;
+  const scroll = field.closest<HTMLElement>('.modal-scroll');
+  const recent = new Map<string, Promise<string[]>>();
+  let dismissed = false;
+
+  async function refresh(): Promise<void> {
+    const type = kind.value;
+    suggestions.hidden = true;
+    if (dismissed || (type !== 'expense' && type !== 'income')) return;
+    let load = recent.get(type);
+    if (!load) {
+      load = api.get(`/api/transactions/notes?kind=${type}`) as Promise<string[]>;
+      recent.set(type, load);
+    }
+    let notes: string[];
+    try {
+      notes = await load;
+    } catch {
+      recent.delete(type);
+      return;
+    }
+    if (dismissed || kind.value !== type || !field.isConnected || !field.contains(document.activeElement)) return;
+    const query = input.value.trim().toLocaleLowerCase();
+    const matches = notes.filter((note) => {
+      const text = note.toLocaleLowerCase();
+      return text !== query && text.includes(query);
+    }).slice(0, 6);
+    suggestions.replaceChildren(...matches.map((note) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn-ghost';
+      button.textContent = note;
+      button.onclick = () => {
+        dismissed = true;
+        input.value = note;
+        suggestions.hidden = true;
+        input.focus({ preventScroll: true });
+      };
+      return button;
+    }));
+    suggestions.hidden = matches.length === 0;
+    if (matches.length && scroll && document.activeElement === input) {
+      const area = scroll.getBoundingClientRect();
+      const first = suggestions.firstElementChild!.getBoundingClientRect();
+      const offset = first.bottom - area.bottom + 6;
+      if (offset > 0 && input.getBoundingClientRect().top - offset >= area.top) scroll.scrollTop += offset;
+    }
+  }
+  input.addEventListener('focus', () => void refresh());
+  input.addEventListener('input', () => {
+    dismissed = false;
+    void refresh();
+  });
+  kind.addEventListener('change', () => { suggestions.hidden = true; });
+  suggestions.addEventListener('pointerdown', (event) => event.preventDefault());
+  field.addEventListener('focusout', (event) => {
+    if (event.relatedTarget instanceof Node && field.contains(event.relatedTarget)) return;
+    suggestions.hidden = true;
+    dismissed = false;
+  });
+}
+
 const KIND_LABEL: Record<string, string> = {
   expense: 'Pengeluaran',
   income: 'Pemasukan (Top Up)',
@@ -296,7 +363,10 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
       </div>
     </div><div class="muted" id="f-cat-status" role="status"></div>`,
     occurredAtField(init?.occurred_at),
-    `<label for="f-note">Catatan</label><input id="f-note" value="${escAttr(init?.note ?? '')}" placeholder="cth. Kopi" />`,
+    `<div id="f-note-field">
+      <label for="f-note">Catatan</label><input id="f-note" value="${escAttr(init?.note ?? '')}" placeholder="cth. Kopi" maxlength="500" />
+      <div id="f-note-suggestions" class="tx-note-suggestions" role="group" aria-label="Saran catatan" hidden></div>
+    </div>`,
     `<button class="btn-primary" id="f-save">Simpan</button>`,
   );
 

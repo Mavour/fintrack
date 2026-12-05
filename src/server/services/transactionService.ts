@@ -28,6 +28,16 @@ export function listTransactionCategories(db: Database.Database): Record<'expens
   return result;
 }
 
+export function listRecentTransactionNotes(db: Database.Database, kind: 'expense' | 'income'): string[] {
+  return db.prepare(`
+    SELECT trim(note) FROM transactions WHERE kind = ?
+      AND length(trim(note)) BETWEEN 1 AND 500
+      AND id NOT IN (SELECT transaction_id FROM investment_withdrawals)
+    GROUP BY trim(note) COLLATE NOCASE
+    ORDER BY MAX(id) DESC LIMIT 80
+  `).pluck().all(kind) as string[];
+}
+
 export function createTransactionCategory(db: Database.Database, input: z.infer<typeof CreateCategorySchema>): { kind: 'expense' | 'income'; name: string } {
   const parsed = CreateCategorySchema.parse(input);
   db.prepare('INSERT INTO transaction_categories (kind, name) VALUES (?, ?) ON CONFLICT DO NOTHING')

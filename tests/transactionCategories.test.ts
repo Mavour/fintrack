@@ -10,7 +10,7 @@ import { createAccount } from '../src/server/services/accountService.js';
 import { createTransaction } from '../src/server/services/transactionService.js';
 import { catOptions, txForm } from '../src/web/components/modal.js';
 
-describe('saved transaction categories', () => {
+describe('saved transaction inputs', () => {
   let db: Database.Database;
   let app: ReturnType<typeof Fastify>;
   let dir: string;
@@ -60,6 +60,18 @@ describe('saved transaction categories', () => {
     const account = createAccount(db, { name: 'Bank', type: 'bank', balance_idr: 100_000 });
     createTransaction(db, { kind: 'expense', category: 'Kategori Lama', amount_idr: 1000, account_id: account.id, note: '' });
     expect((await app.inject(url)).json()).toEqual({ expense: ['Kategori Lama'], income: [] });
+  });
+
+  it('suggests recent nonblank notes once per transaction kind', async () => {
+    const account = createAccount(db, { name: 'Bank', type: 'bank', balance_idr: 100_000 });
+    for (const [kind, note] of [
+      ['expense', ' Kopi pagi '], ['expense', 'Bensin motor'], ['expense', 'kopi pagi'],
+      ['expense', '   '], ['income', 'Gaji bulanan'],
+    ] as const) {
+      createTransaction(db, { kind, note, category: 'Lainnya', amount_idr: 1000, account_id: account.id });
+    }
+    expect((await app.inject('/api/transactions/notes?kind=expense')).json()).toEqual(['kopi pagi', 'Bensin motor']);
+    expect((await app.inject('/api/transactions/notes?kind=income')).json()).toEqual(['Gaji bulanan']);
   });
 
   it('persists independently of transactions and survives repeated startup migrations', async () => {

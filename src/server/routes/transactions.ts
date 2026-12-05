@@ -12,6 +12,7 @@ import {
   TxKindSchema,
   CreateCategorySchema,
   listTransactionCategories,
+  listRecentTransactionNotes,
   createTransactionCategory,
 } from '../services/transactionService.js';
 
@@ -26,6 +27,11 @@ const IdParam = z.object({ id: z.coerce.number().int().positive() });
 
 export function registerTransactionRoutes(app: FastifyInstance, db: Database.Database): void {
   app.get('/api/transactions/categories', async () => listTransactionCategories(db));
+
+  app.get('/api/transactions/notes', async (req) => {
+    const { kind } = z.object({ kind: z.enum(['expense', 'income']) }).parse(req.query);
+    return listRecentTransactionNotes(db, kind);
+  });
 
   app.post('/api/transactions/categories', async (req, reply) => {
     try {

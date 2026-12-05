@@ -4,7 +4,7 @@ import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.j
 import { readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
 import { escAttr, escHtml } from '../lib/escape.js';
-import { openModal, txForm, wireCatOptions, wireTxAccounts, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
+import { openModal, txForm, wireCatOptions, wireTxAccounts, wireTxNotes, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
 import { isDesktop, isPrivat } from '../lib/state.js';
 
@@ -346,6 +346,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   const { close, el: body } = openModal('Catat Transaksi', txForm(activeAccounts, kind));
   wireCatOptions(body);
   wireTxAccounts(body, activeAccounts);
+  wireTxNotes(body);
   const save = body.querySelector<HTMLButtonElement>('#f-save')!;
   const type = body.querySelector<HTMLSelectElement>('#f-kind')!;
   save.onclick = async () => {
@@ -389,6 +390,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
   const { close, el: body } = openModal(`Ubah Transaksi`, txForm(accounts, kind, init));
   wireCatOptions(body);
   wireTxAccounts(body, accounts);
+  wireTxNotes(body);
   const dateField = body.querySelector<HTMLInputElement>('#f-date')!;
   const originalDate = dateField.value;
   (body.querySelector('#f-save') as HTMLButtonElement).onclick = async (e) => {

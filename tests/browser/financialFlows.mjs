@@ -16,7 +16,7 @@ let browser;
 try {
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   browser = await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
-  const context = await browser.newContext({ baseURL: url, serviceWorkers: 'block' });
+  const context = await browser.newContext({ baseURL: url, serviceWorkers: 'block', hasTouch: true });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -153,6 +153,20 @@ try {
   await openTx('income', 'Gaji QA', '150000', '1');
   await save();
   assert.equal(balance(1), 1147655);
+
+  await openTx('expense', 'belan', '12345', '1');
+  const suggestions = dialog.getByRole('group', { name: 'Saran catatan' });
+  await dialog.locator('#f-note').focus();
+  await suggestions.getByRole('button', { name: 'Belanja QA', exact: true }).click();
+  assert.equal(await dialog.locator('#f-note').inputValue(), 'Belanja QA');
+  await suggestions.waitFor({ state: 'hidden' });
+  assert.equal(submissions, 2);
+  await dialog.locator('#f-kind').selectOption('income');
+  await dialog.locator('#f-note').fill('gaj');
+  await suggestions.getByRole('button', { name: 'Gaji QA', exact: true }).waitFor();
+  assert.equal(await suggestions.getByRole('button', { name: 'Belanja QA', exact: true }).count(), 0);
+  await dialog.getByRole('button', { name: 'Tutup' }).click();
+
   await openTx('transfer', 'Transfer QA', '25000', '1', '1');
   await checkDialog(() => dialog.locator('#f-save').click(), 'alert', /same account/i);
   assert.equal(tx('Transfer QA'), undefined);
@@ -389,6 +403,12 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#bottomnav a[href="#/kelola"]').waitFor();
+  await openTx('expense', 'simpan put', '1000', '1');
+  await dialog.locator('#f-note').focus();
+  await suggestions.getByRole('button', { name: 'Simpan putus QA', exact: true }).tap();
+  assert.equal(await dialog.locator('#f-note').inputValue(), 'Simpan putus QA');
+  await save();
+  assert.equal(db.prepare("SELECT COUNT(*) FROM transactions WHERE note = 'Simpan putus QA'").pluck().get(), 2);
   await page.locator('#bottomnav a[href="#/"]').click();
   await page.locator('[data-add-acc]').click();
   await dialog.getByRole('button', { name: 'Tutup' }).click();
