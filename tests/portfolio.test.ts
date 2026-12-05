@@ -225,7 +225,7 @@ describe('filter token Daftar Aset (tanpa harga / < $1)', () => {
     db.close();
   });
 
-  it('manual tanpa harga / < $1 tidak dirender; LP legacy (< $1) tetap dikecualikan dari filter', () => {
+  it('menampilkan aset manual tanpa harga dan di bawah $1', () => {
     const db = memDb();
     db.prepare(
       `INSERT INTO assets (type, symbol, qty, avg_buy_price_idr) VALUES
@@ -235,12 +235,12 @@ describe('filter token Daftar Aset (tanpa harga / < $1)', () => {
                 VALUES ('DEBU', 4800, 'manual'), ('LP-DEBU', 4800, 'manual'), ('SOL', 1600000, 'manual')`).run();
     const u = getUnifiedPortfolio(db);
     const syms = u.assets.map((a) => a.symbol);
-    // DEBU (0.3×16000 < $1) & NORAPRICE (tanpa harga) → tersembunyi; LP- dikecualikan dari filter; SOL tampil.
     expect(syms).toContain('SOL');
     expect(syms).toContain('LP-DEBU');
-    expect(syms).not.toContain('DEBU');
-    expect(syms).not.toContain('NORAPRICE');
-    expect(u.total_value_idr).toBe(1600000 + 4800);
+    expect(syms).toContain('DEBU');
+    expect(u.assets.find((a) => a.symbol === 'NORAPRICE')?.current_value_idr).toBeNull();
+    expect(u.unpriced_manual_assets).toBe(1);
+    expect(u.total_value_idr).toBe(1600000 + 4800 + 4800);
     db.close();
   });
 });

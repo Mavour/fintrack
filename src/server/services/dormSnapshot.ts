@@ -52,6 +52,7 @@ export function readDormSnapshot(db: Database.Database, options: DormSnapshotOpt
     const buckets: Record<Kind, Array<number | null>> = { cash: [toUsd(cash.value)], stable: [], lp: [], spot: [] };
     const stable = new Set(['USDC', 'USDT', 'DAI', 'USDS', 'USD1', 'PYUSD', 'FDUSD']);
     for (const asset of portfolio.assets) {
+      if (asset.current_value_idr === null) continue;
       const kind = asset.symbol.startsWith('LP-') ? 'lp' : asset.type === 'crypto' && stable.has(asset.symbol.toUpperCase()) ? 'stable' : 'spot';
       buckets[kind].push(toUsd(asset.current_value_idr));
     }
@@ -63,7 +64,7 @@ export function readDormSnapshot(db: Database.Database, options: DormSnapshotOpt
     const unknownWallet = db.prepare("SELECT COUNT(*) AS count FROM wallet_positions WHERE kind IN ('token','staking','defi') AND value_usd IS NULL AND CAST(amount AS REAL) > 0").get() as { count: number };
     const unknownCount = portfolio.unpriced_manual_assets + unknownWallet.count + (lp.unknown_count ?? 0);
     if (unknownCount) warn('valuation-incomplete', 'Sebagian aset belum mempunyai valuasi lengkap; total yang diketahui hanya subtotal');
-    if (portfolio.assets.some(a => !utc(a.price_fetched_at) || now - Date.parse(utc(a.price_fetched_at)!) > 15 * 60_000)) warn('manual-prices-stale', 'Sebagian harga aset manual sudah basi');
+    if (portfolio.assets.some(a => a.current_price_idr !== null && (!utc(a.price_fetched_at) || now - Date.parse(utc(a.price_fetched_at)!) > 15 * 60_000))) warn('manual-prices-stale', 'Sebagian harga aset manual sudah basi');
     const sync = db.prepare('SELECT last_success_at, last_error FROM sync_status').all() as Array<{ last_success_at: string | null; last_error: string | null }>;
     if (sync.some(s => s.last_error)) warn('sync-errors', 'Sebagian sinkronisasi fintrack bermasalah; memakai cache tersimpan');
     const oldestWallet = db.prepare('SELECT MIN(datetime(synced_at)) AS at FROM wallet_positions').get() as { at: string | null };

@@ -62,6 +62,16 @@ describe('last good API data during rate limiting', () => {
     expect(await api.get('/api/portfolio')).toEqual({ price: 120 });
   });
 
+  it('treats a successful status with a truncated finance response as unconfirmed', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{"id":', { status: 201 }))
+      .mockResolvedValueOnce(ok({ id: 7 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const headers = { 'Idempotency-Key': 'ab'.repeat(16) };
+    await expect(api.post('/api/transactions', { amount_idr: 1 }, headers)).rejects.toThrow('belum mengonfirmasi');
+    await expect(api.post('/api/transactions', { amount_idr: 1 }, headers)).resolves.toEqual({ id: 7 });
+    expect(fetchMock.mock.calls[0][1].headers).toEqual(fetchMock.mock.calls[1][1].headers);
+  });
+
   it('clears financial snapshots on 401 and redirects to login instead of serving cached data', async () => {
     rememberApiSnapshot('/api/portfolio', { price: 123 });
     setAuthed(true);

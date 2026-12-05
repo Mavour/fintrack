@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import { saveFinanceRequest } from '../services/financeRequest.js';
 import {
   upsertAsset,
   deleteAsset,
@@ -14,9 +15,8 @@ import {
 import { createInvestmentWithdrawal, InvestmentWithdrawalSchema } from '../services/transactionService.js';
 
 export function registerPortfolioRoutes(app: FastifyInstance, db: Database.Database): void {
-  // Terpadu: aset manual (duplikat wallet disembunyikan total, token tanpa
-  // harga atau < $1 tidak dikirim) + token wallet read-only (P/L hanya bila
-  // cost_basis diisi). Token tersembunyi dihitung di hidden_tokens.
+  // Aset manual tetap tersedia saat harga belum ada. Duplikat wallet
+  // dikecualikan, dan token wallet tersembunyi dihitung di hidden_tokens.
   app.get('/api/portfolio', async (req) => {
     const q = z.object({ type: AssetTypeSchema.optional(), show_all: z.coerce.boolean().optional() }).parse((req as { query: unknown }).query);
     const u = getUnifiedPortfolio(db, q.type);
@@ -38,17 +38,17 @@ export function registerPortfolioRoutes(app: FastifyInstance, db: Database.Datab
   });
 
   app.put('/api/portfolio', async (req, reply) => {
-    try {
-      return reply.code(201).send(upsertAsset(db, UpsertAssetSchema.parse(req.body)));
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      return reply.code(400).send({ error: err.message ?? 'Invalid asset' });
+    const parsed = UpsertAssetSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0].message });
     }
+    return reply.code(201).send(upsertAsset(db, parsed.data));
   });
 
   app.post('/api/portfolio/withdrawals', async (req, reply) => {
     try {
-      return reply.code(201).send(createInvestmentWithdrawal(db, InvestmentWithdrawalSchema.parse(req.body)));
+      const input = InvestmentWithdrawalSchema.parse(req.body);
+      return reply.code(201).send(saveFinanceRequest(db, req.headers['idempotency-key'], 'withdrawal', input, () => createInvestmentWithdrawal(db, input)));
     } catch (e: unknown) {
       const err = e as { statusCode?: number; message?: string };
       return reply.code(err.statusCode ?? 400).send({ error: err.message ?? 'Pencairan gagal disimpan' });

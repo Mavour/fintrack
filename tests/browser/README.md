@@ -2,9 +2,13 @@
 
 Jalankan `npm run build`, `npx playwright-core install chromium`, lalu
 `npm run test:browser` untuk menguji pergantian versi PWA, cache API,
-indikator valuasi live dan tampilan Meteora DLMM di Chromium. Set
+indikator valuasi live, tampilan Meteora DLMM, serta formulir akun, transaksi, dan
+portofolio di Chromium. Set
 `FINTRACK_CHROMIUM_EXECUTABLE` ke path Chrome lokal jika Chromium bawaan belum
-diunduh. Pengujian menggunakan database in-memory dan data sintetis.
+diunduh. Pengujian menggunakan database in-memory dan data sintetis. Alur
+keuangan mencocokkan hasil simpan, edit, hapus, transfer, tarik tunai, dan
+pencairan investasi dengan transaksi serta saldo di database. Respons provider
+untuk tombol sinkronisasi dan penyegaran harga disimulasikan.
 
 After `npm run build`, compile `src/web/lib/patchContent.ts` with TypeScript
 (`--target ES2022 --module ES2022 --lib ES2022,DOM,DOM.Iterable --skipLibCheck`)

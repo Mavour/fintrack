@@ -1,7 +1,9 @@
 import { api } from '../lib/api.js';
+import { postFinance } from '../lib/financeRequests.js';
 import { patchContent, renderContent } from '../lib/patchContent.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
 import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo } from '../lib/format.js';
+import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { coinAvatar } from '../lib/coinIcons.js';
 import { wealthTrendCard } from '../lib/trend.js';
@@ -195,7 +197,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const cryptoDirectValue = manuals.filter((a) => a.type === 'crypto').reduce((s, a) => s + (a.current_value_idr ?? 0), 0)
     + wallets.reduce((s, w) => s + (w.value_idr ?? 0), 0);
   // Baris terpadu Daftar Aset: manual (bisa edit) + wallet (read-only).
-  // Server sudah memfilter: duplikat wallet, token tanpa harga, dan < $1 tidak dikirim.
+  // Filter harga dan nilai minimum berlaku untuk token wallet.
   const combined = (t: string) => [
     ...manuals.filter((a) => t === 'Semua' || a.type === t.toLowerCase()).map((a) => ({ k: 'm' as const, a })),
     ...(t === 'Semua' || t === 'Crypto' ? wallets.map((w) => ({ k: 'w' as const, w })) : []),
@@ -273,7 +275,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     })),
   )}</div></div>`;
   const hiddenHint = data.hidden_tokens > 0
-    ? `<div class="muted" style="margin-top:8px;font-size:12.5px">${data.hidden_tokens} token di bawah $1 / tanpa harga disembunyikan dari daftar ini — lihat di Akun &amp; Bank › Wallet.</div>`
+    ? `<div class="muted" style="margin-top:8px;font-size:12.5px">${data.hidden_tokens} token wallet di bawah $1 / tanpa harga disembunyikan dari daftar ini — lihat di Akun &amp; Bank › Wallet.</div>`
     : '';
   const withBuyPrice = (r: { k: 'm'; a: AssetV } | { k: 'w'; w: WalletTokenV }): boolean =>
     r.k === 'm' ? r.a.total_cost_idr != null || r.a.avg_buy_price_idr > 0 : r.w.has_cost;
@@ -399,14 +401,19 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     }),
   );
   document.getElementById('btn-sync')!.onclick = async (e) => {
-    const btn = e.target as HTMLButtonElement;
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (btn.disabled) return;
+    btn.disabled = true;
     btn.textContent = 'Menyinkron…';
     try {
       await api.post('/api/prices/refresh', {});
+      if (btn.isConnected) await renderPortfolio(el);
     } catch (err) {
       alert((err as Error).message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Perbarui Harga';
     }
-    renderPortfolio(el);
   };
   document.getElementById('btn-add')!.onclick = () => openAssetForm(el);
   document.getElementById('btn-withdraw')!.onclick = () => openWithdrawalForm(el);
@@ -652,10 +659,10 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
       <label for="w-type">Jenis aset</label><select id="w-type" required disabled><option value="">Memuat jenis aset…</option></select>
       <label for="w-asset">Aset</label><select id="w-asset" required disabled><option value="">Pilih jenis aset dulu</option></select>
       <div id="w-units" hidden>
-        <label for="w-qty">Jumlah yang dicairkan</label><input id="w-qty" inputmode="decimal" maxlength="40" required disabled />
+        <label for="w-qty">Jumlah yang dicairkan</label><input id="w-qty" data-number="decimal" inputmode="decimal" required disabled />
       </div>
       <p class="muted" id="w-wallet" hidden>Jumlah token mengikuti sinkronisasi wallet.</p>
-      <label for="w-amount">Rupiah bersih yang diterima</label><input id="w-amount" inputmode="numeric" placeholder="Contoh: 10.500" required />
+      <label for="w-amount">Rupiah bersih yang diterima</label><input id="w-amount" data-number inputmode="numeric" placeholder="Contoh: 10.500" required />
       <label for="w-bank">Rekening tujuan</label><select id="w-bank" required disabled><option value="">Memuat rekening…</option></select>
       ${occurredAtField()}
       <label for="w-note">Catatan (opsional)</label><input id="w-note" maxlength="500" />
@@ -743,27 +750,21 @@ function openWithdrawalForm(el: HTMLElement, initial?: AssetV | WalletTokenV): v
       setStatus('Pilih aset yang ingin dicairkan.');
       return;
     }
-    const rupiah = amount.value.trim();
-    const amountIdr = Number(rupiah.replaceAll('.', ''));
-    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(rupiah) || !Number.isSafeInteger(amountIdr) || amountIdr <= 0) {
-      setStatus('Masukkan rupiah bulat lebih dari 0, misalnya 10.500.');
-      amount.focus();
-      return;
-    }
     submitting = true;
     updateSave();
     save.classList.add('btn-loading');
     setStatus('Menyimpan pencairan…');
     try {
-      await api.post('/api/portfolio/withdrawals', {
+      const date = input('#f-date');
+      await postFinance('/api/portfolio/withdrawals', {
         source: selected.source,
         symbol: selected.symbol,
-        ...(selected.source === 'manual' ? { qty: qty.value.trim().replace(',', '.') } : { asset_key: selected.key }),
-        amount_idr: amountIdr,
+        ...(selected.source === 'manual' ? { qty: readDecimal(qty) } : { asset_key: selected.key }),
+        amount_idr: readNumber(amount, 1),
         account_id: Number(bank.value),
         note: input('#w-note'),
-        occurred_at: readOccurredAt(body),
-      });
+        ...(date ? { occurred_at: readOccurredAt(body) } : {}),
+      }, `Pencairan ${selected.symbol}`);
     } catch (err) {
       setStatus((err as Error).message);
       submitting = false;
@@ -782,7 +783,7 @@ function openCostForm(el: HTMLElement, symbol: string): void {
   const current = (data_costCache[symbol.toUpperCase()] ?? null) as number | null;
   const { close, el: body } = openModal(`Harga beli ${symbol}`, `
     <p class="muted" style="margin-top:0">Posisi wallet read-only. P/L hanya dihitung dari harga beli yang Anda isi di sini.</p>
-    <label for="c-buy">Harga beli rata-rata (Rp)</label><input id="c-buy" type="number" min="0" value="${current ?? ''}" placeholder="cth. 1500000" inputmode="numeric" />
+    <label for="c-buy">Harga beli rata-rata (Rp)</label><input id="c-buy" data-number value="${current ?? ''}" placeholder="cth. 1.500.000" inputmode="numeric" />
     <button class="btn-primary" id="c-save">Simpan</button>
     ${current !== null ? '<button class="btn-danger-ghost" id="c-del" style="width:100%;margin-top:8px">Hapus harga beli</button>' : ''}`);
   const saveBtn = body.querySelector('#c-save') as HTMLButtonElement;
@@ -794,7 +795,7 @@ function openCostForm(el: HTMLElement, symbol: string): void {
     try {
       await api.put('/api/cost-basis', {
         symbol,
-        buy_price_idr: Number((body.querySelector('#c-buy') as HTMLInputElement).value),
+        buy_price_idr: readNumber(body.querySelector('#c-buy')!),
       });
       close();
       renderPortfolio(el);
@@ -826,32 +827,46 @@ function openAssetForm(el: HTMLElement, symbol?: string): void {
   const { close, el: body } = openModal(symbol ? `Ubah ${symbol}` : 'Tambah Aset', `
     <label for="a-type">Tipe</label><select id="a-type"><option value="crypto" ${typeVal === 'crypto' ? 'selected' : ''}>Crypto</option><option value="saham" ${typeVal === 'saham' ? 'selected' : ''}>Saham (.JK)</option><option value="reksadana" ${typeVal === 'reksadana' ? 'selected' : ''}>Reksadana</option></select>
     ${symbol ? '' : '<label for="a-sym">Simbol (cth. HYPE / BBCA.JK)</label><input id="a-sym" />'}
-    <label for="a-qty">Jumlah (qty)</label><input id="a-qty" value="${qtyVal}" inputmode="decimal" />
-    <label for="a-buy">Harga beli rata-rata (Rp) — kosongkan bila lupa</label><input id="a-buy" type="number" min="0" value="${buyVal}" placeholder="cth. 1500000" inputmode="numeric" />
-    <label for="a-cost">Total modal (Rp, opsional; dipakai jika diisi)</label><input id="a-cost" type="number" min="0" step="1" value="${cur?.total_cost_idr ?? ''}" />
-    <label for="a-now">Harga/NAB sekarang manual (opsional)</label><input id="a-now" type="number" min="0" step="any" />
+    <label for="a-qty">Jumlah (qty)</label><input id="a-qty" data-number="decimal" value="${escAttr(qtyVal)}" placeholder="cth. 0,25" inputmode="decimal" />
+    <label for="a-buy">Harga beli rata-rata (Rp) — kosongkan bila lupa</label><input id="a-buy" data-number value="${buyVal}" placeholder="cth. 1.500.000" inputmode="numeric" />
+    <label for="a-cost">Total modal (Rp, opsional; dipakai jika diisi)</label><input id="a-cost" data-number inputmode="numeric" value="${cur?.total_cost_idr ?? ''}" />
+    <label for="a-now">Harga/NAB sekarang manual (opsional)</label><input id="a-now" data-number="decimal" inputmode="decimal" />
     <p class="muted">Reksadana otomatis: RD66, RD838, RD984, RD13, RD1544. Saham menggunakan simbol .JK dan qty dalam lembar.</p>
     <button class="btn-primary" id="a-save">Simpan</button>
     ${symbol ? '<button class="btn-danger-ghost" id="a-del" style="width:100%;margin-top:8px">Hapus aset</button>' : ''}`);
-  (body.querySelector('#a-save') as HTMLButtonElement).onclick = async () => {
-    const v = (id: string) => (body.querySelector(id) as HTMLInputElement).value;
+  const save = body.querySelector<HTMLButtonElement>('#a-save')!;
+  save.onclick = async () => {
+    if (save.disabled) return;
+    save.disabled = true;
+    save.classList.add('btn-loading');
+    const field = (id: string) => body.querySelector<HTMLInputElement>(id)!;
+    const v = (id: string) => field(id).value;
+    const type = v('#a-type');
     // Kosong = tidak diubah: kirim harga beli tersimpan, jangan ditimpa jadi 0.
     const buyRaw = v('#a-buy').trim();
-    const avg = buyRaw === '' ? (cur?.avg_buy_price_idr ?? 0) : Number(buyRaw);
     try {
       await api.put('/api/portfolio', {
-        type: v('#a-type'),
+        type,
         symbol: symbol ?? v('#a-sym'),
-        qty: v('#a-qty'),
-        avg_buy_price_idr: avg,
+        qty: readDecimal(field('#a-qty')),
+        avg_buy_price_idr: buyRaw === '' ? (cur?.avg_buy_price_idr ?? 0) : readNumber(field('#a-buy')),
         name: cur?.name ?? '',
-        total_cost_idr: v('#a-cost').trim() === '' ? null : Number(v('#a-cost')),
-        ...(v('#a-now') ? { price_idr: Number(v('#a-now')) } : {}),
+        total_cost_idr: v('#a-cost').trim() === '' ? null : readNumber(field('#a-cost')),
+        ...(v('#a-now').trim() ? { price_idr: readNumber(field('#a-now')) } : {}),
       });
-      close();
-      renderPortfolio(el);
     } catch (err) {
       alert((err as Error).message);
+      save.disabled = false;
+      save.classList.remove('btn-loading');
+      return;
+    }
+    if (filter !== 'Semua' && filter.toLowerCase() !== type) filter = 'Semua';
+    positionTab = 'assets';
+    close();
+    try {
+      await renderPortfolio(el);
+    } catch {
+      alert('Aset tersimpan. Daftar aset belum berhasil dimuat ulang.');
     }
   };
   const del = body.querySelector('#a-del') as HTMLButtonElement | null;

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/server/db/database.js';
 import { restorePortfolioSeed, type PortfolioSeed } from '../src/server/db/portfolioSeed.js';
+import { saveFinanceRequest } from '../src/server/services/financeRequest.js';
 
 const databases: Database.Database[] = [];
 function memDb() { const db = new Database(':memory:'); runMigrations(db); databases.push(db); return db; }
@@ -42,10 +43,21 @@ describe('bank and investment seed restore', () => {
     db.prepare("INSERT INTO accounts(id,name,type,balance_idr) VALUES (1,'Existing','bank',500)").run();
     db.prepare("INSERT INTO transactions(kind,amount_idr,account_id) VALUES ('expense',100,1)").run();
     db.prepare("INSERT INTO meta(key,value) VALUES ('password_hash','test-hash')").run();
+    db.exec(`INSERT INTO finance_history(action) VALUES ('create');
+      INSERT INTO monthly_budgets VALUES ('2026-11', 'Belanja', 500);
+      INSERT INTO recurring_transactions (name,kind,account_id,amount_idr,category,day_of_month,next_date)
+        VALUES ('Tagihan', 'expense', 1, 100, 'Belanja', 1, '2026-11-01');`);
+    const requestKey = 'ab'.repeat(16);
+    saveFinanceRequest(db, requestKey, 'transaction', { amount_idr: 100 }, () => ({ id: 1 }));
     expect(restorePortfolioSeed(db, true, fixture())).toBe(true);
     expect(db.prepare('SELECT balance_idr FROM accounts').get()).toEqual({ balance_idr: 6000 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM transactions').get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT value FROM meta WHERE key='password_hash'").get()).toEqual({ value: 'test-hash' });
+    for (const table of ['finance_history', 'monthly_budgets', 'recurring_transactions']) {
+      expect(db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()).toBe(0);
+    }
+    expect(() => saveFinanceRequest(db, requestKey, 'transaction', { amount_idr: 100 }, () => ({ id: 2 })))
+      .toThrow('sebelum pemulihan');
   });
 
   it('rolls back an invalid replacement completely', () => {

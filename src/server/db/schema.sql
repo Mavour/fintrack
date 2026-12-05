@@ -35,6 +35,39 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS idx_tx_occurred ON transactions(occurred_at);
 CREATE INDEX IF NOT EXISTS idx_tx_kind ON transactions(kind);
 
+CREATE TABLE IF NOT EXISTS finance_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,
+  transaction_id INTEGER,
+  before_json TEXT,
+  after_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS finance_requests (
+  request_key TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  response_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monthly_budgets (
+  month TEXT NOT NULL,
+  category TEXT NOT NULL COLLATE NOCASE,
+  amount_idr INTEGER NOT NULL CHECK (amount_idr > 0),
+  PRIMARY KEY (month, category)
+);
+
+CREATE TABLE IF NOT EXISTS recurring_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('income', 'expense')),
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  amount_idr INTEGER NOT NULL CHECK (amount_idr > 0),
+  category TEXT NOT NULL,
+  day_of_month INTEGER NOT NULL CHECK (day_of_month BETWEEN 1 AND 31),
+  next_date TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS transaction_categories (
   kind TEXT NOT NULL CHECK (kind IN ('expense','income')),
   name TEXT NOT NULL COLLATE NOCASE CHECK (length(trim(name)) BETWEEN 1 AND 60),

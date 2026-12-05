@@ -11,9 +11,9 @@ export type AssetType = z.infer<typeof AssetTypeSchema>;
 
 export const UpsertAssetSchema = z.object({
   type: AssetTypeSchema,
-  symbol: z.string().min(1).max(20).transform((s) => s.toUpperCase().trim()),
+  symbol: z.string().trim().min(1, 'Isi simbol aset.').max(20).transform((s) => s.toUpperCase()),
   name: z.string().max(120).default(''),
-  qty: z.string().min(1).max(40).refine(
+  qty: z.string().trim().max(40, 'Jumlah maksimal 40 karakter.').transform((v) => v.replace(',', '.')).refine(
     (v) => {
       try {
         parseQty(v);
@@ -22,7 +22,7 @@ export const UpsertAssetSchema = z.object({
         return false;
       }
     },
-    { message: 'Invalid qty decimal string' },
+    { message: 'Isi jumlah dengan angka nol atau lebih. Gunakan koma atau titik untuk desimal, misalnya 0,25.' },
   ),
   avg_buy_price_idr: z.number().int().min(0),
   total_cost_idr: z.number().int().min(0).nullable().optional(),
@@ -759,13 +759,7 @@ export function getUnifiedPortfolio(db: Database.Database, type?: AssetType, opt
     // Duplikat: manual sama dengan posisi wallet (chain + mint/simbol sama) →
     // disembunyikan total (tanpa badge/tombol Hapus/teks "dikecualikan").
     if (v.type === 'crypto' && matchesWallet(v, index)) continue;
-    // Filter token: wajib ada harga; crypto bernilai ≥ $1 (LP legacy dikecualikan).
-    const isLp = v.symbol.startsWith('LP-');
-    if (v.current_price_idr === null) {
-      if (new Decimal(v.qty).gt(0)) unpricedManualAssets++;
-      continue;
-    }
-    if (v.type === 'crypto' && !isLp && v.current_value_usd !== null && v.current_value_usd < 1) continue;
+    if (v.current_price_idr === null && parseQty(v.qty).gt(0)) unpricedManualAssets++;
     assets.push({ ...v, source: 'manual', icon: v.mint ? (manualIcons.get(v.mint) ?? null) : null });
   }
   const wt = !type || type === 'crypto' ? getWalletTokens(db) : { tokens: [], hiddenCount: 0, unpriced: false };

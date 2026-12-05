@@ -34,6 +34,8 @@ node scripts/restore-portfolio.mjs --replace
 
 Skrip mencadangkan database lama ke `backups/`, lalu mengganti data keuangan
 sesuai snapshot. Transaksi/tren lama dibersihkan tanpa membalik efek saldo.
+Riwayat perubahan, anggaran, dan jadwal berulang lama ikut dibersihkan.
+Konfirmasi simpan lama ditutup agar percobaan ulang tidak mencatatnya kembali.
 Login dan `.env` dipertahankan. Setelah itu jalankan ulang aplikasi.
 
 Saldo bank, jumlah unit, modal, alamat wallet dan posisi tersimpan mengikuti

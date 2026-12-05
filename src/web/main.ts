@@ -1,16 +1,16 @@
-import { api, isApiReadPaused, isTemporaryApiError, rememberApiSnapshot } from './lib/api.js';
+import { api, ApiError, isApiReadPaused, isTemporaryApiError, rememberApiSnapshot } from './lib/api.js';
 import { todayLong, timeAgo } from './lib/format.js';
 import { escHtml } from './lib/escape.js';
 import { priceStatus, type CachedPrice } from './lib/prices.js';
 import { connectSse } from './lib/sse.js';
 import { isDesktop, isPrivat, togglePrivat, getTheme, toggleTheme, applyTheme, getAuthed, setAuthed } from './lib/state.js';
 import { icons } from './components/icons.js';
-import { openModal, txForm, wireCatOptions, wireTxAccounts, readOccurredAt, type TxAccountRef } from './components/modal.js';
-import { invalidateTxCache } from './pages/transactions.js';
+import type { TxAccountRef } from './components/modal.js';
 import { renderHome, applyLiveHome } from './pages/home.js';
 import { renderPortfolio, applyLivePortfolio, type PortfolioFrame } from './pages/portfolio.js';
-import { renderTransactions } from './pages/transactions.js';
+import { invalidateTxCache, openNewTransaction, renderTransactions } from './pages/transactions.js';
 import { renderAccounts } from './pages/accounts.js';
+import { renderFinance } from './pages/finance.js';
 import { renderLogin } from './pages/login.js';
 import { installCoinIconHandlers } from './lib/coinIcons.js';
 import { patchContent } from './lib/patchContent.js';
@@ -36,6 +36,7 @@ const NAV = [
   { hash: '#/portofolio', label: 'Portofolio', icon: icons.chart },
   { hash: '#/transaksi', label: 'Transaksi', icon: icons.receipt },
   { hash: '#/akun', label: 'Akun & Bank', icon: icons.bank },
+  { hash: '#/kelola', label: 'Kelola', icon: icons.invest },
 ];
 
 const TITLES: Record<string, string> = {
@@ -43,6 +44,7 @@ const TITLES: Record<string, string> = {
   '#/portofolio': 'Portofolio',
   '#/transaksi': 'Transaksi',
   '#/akun': 'Akun & Bank',
+  '#/kelola': 'Kelola',
   '#/masuk': 'Masuk',
 };
 
@@ -173,8 +175,11 @@ function renderChrome(authenticated: boolean): void {
 async function logout(): Promise<void> {
   try {
     await api.post('/api/auth/logout', {});
-  } catch {
-    /* cookie mungkin sudah habis — tetap ke halaman masuk */
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) {
+      alert('Belum berhasil keluar. Coba lagi.');
+      return;
+    }
   }
   setAuthed(false);
   if (location.hash.split('?')[0] === '#/masuk') void route();
@@ -208,32 +213,10 @@ function renderPagehead(): void {
 async function openQuickTx(kind: string): Promise<void> {
   try {
     const accounts = (await api.get('/api/accounts')) as TxAccountRef[];
-    if (accounts.length === 0) {
-      location.hash = '#/akun';
-      return;
-    }
-    const { close, el: body } = openModal('Catat Transaksi', txForm(accounts, kind));
-    wireCatOptions(body);
-    wireTxAccounts(body, accounts);
-    (body.querySelector('#f-save') as HTMLButtonElement).onclick = async () => {
-      const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
-      try {
-        await api.post('/api/transactions', {
-          kind: v('#f-kind'),
-          amount_idr: Number((body.querySelector('#f-amount') as HTMLInputElement).value),
-          account_id: Number(v('#f-acc')),
-          ...(['transfer', 'withdrawal'].includes(v('#f-kind')) ? { to_account_id: Number(v('#f-to')) } : {}),
-          category: v('#f-cat') || 'Lainnya',
-          note: v('#f-note'),
-          occurred_at: readOccurredAt(body),
-        });
-        close();
-        invalidateTxCache();
-        route();
-      } catch (e) {
-        alert((e as Error).message);
-      }
-    };
+    openNewTransaction(accounts, kind, () => {
+      invalidateTxCache();
+      void route();
+    });
   } catch (e) {
     if ((e as Error).message === 'Belum masuk') location.hash = '#/masuk';
   }
@@ -241,7 +224,7 @@ async function openQuickTx(kind: string): Promise<void> {
 
 async function route(background = false): Promise<void> {
   const currentRoute = location.hash.split('?')[0] || '#/';
-  if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi')) return;
+  if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute === '#/kelola')) return;
   // Status sesi dicek sekali (cache); login/logout/401 me-reset cache.
   if (getAuthed() === null) {
     try {
@@ -289,6 +272,7 @@ async function route(background = false): Promise<void> {
     if (h === '#/portofolio') await renderPortfolio(app, background);
     else if (h === '#/transaksi') await renderTransactions(app);
     else if (h === '#/akun') await renderAccounts(app, background);
+    else if (h === '#/kelola') await renderFinance(app);
     else await renderHome(app, background);
     app.dataset.loadedRoute = h;
   } catch (e) {

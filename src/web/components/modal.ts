@@ -1,6 +1,7 @@
 import { icons } from './icons.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { api } from '../lib/api.js';
+import { wireNumericInputs } from '../lib/numericInput.js';
 import { toWitaInput, fromWitaInput } from '../../shared/time.js';
 
 export { escAttr };
@@ -13,8 +14,41 @@ export function openModal(title: string, bodyHtml: string): { close: () => void;
     <div class="between modal-header"><strong>${escHtml(title)}</strong><button class="btn-ghost icon-btn" data-x aria-label="Tutup">${icons.close}</button></div>
     <div class="modal-scroll"><div data-body>${bodyHtml}</div></div></div>`;
   root.appendChild(back);
+  const scroll = back.querySelector<HTMLElement>('.modal-scroll')!;
+  const body = back.querySelector<HTMLElement>('[data-body]')!;
+  wireNumericInputs(body);
+
+  const viewport = window.visualViewport;
+  const mobile = window.matchMedia('(max-width: 899px)');
+  let frame = 0;
+  const fitToViewport = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (!mobile.matches || !viewport) return;
+      if (viewport.scale === 1) {
+        back.style.setProperty('--modal-top', `${viewport.offsetTop}px`);
+        back.style.setProperty('--modal-height', `${viewport.height}px`);
+      } else {
+        back.style.removeProperty('--modal-top');
+        back.style.removeProperty('--modal-height');
+      }
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !scroll.contains(focused)) return;
+      const field = focused.getBoundingClientRect();
+      const area = scroll.getBoundingClientRect();
+      if (field.bottom > area.bottom - 8) scroll.scrollTop += field.bottom - area.bottom + 8;
+      else if (field.top < area.top + 8) scroll.scrollTop -= area.top + 8 - field.top;
+    });
+  };
+  viewport?.addEventListener('resize', fitToViewport);
+  viewport?.addEventListener('scroll', fitToViewport);
+  back.addEventListener('focusin', fitToViewport);
+  fitToViewport();
   const previouslyFocused = document.activeElement as HTMLElement | null;
   const close = () => {
+    cancelAnimationFrame(frame);
+    viewport?.removeEventListener('resize', fitToViewport);
+    viewport?.removeEventListener('scroll', fitToViewport);
     back.remove();
     document.removeEventListener('keydown', onKey, true);
     previouslyFocused?.focus?.({ preventScroll: true });
@@ -32,7 +66,7 @@ export function openModal(title: string, bodyHtml: string): { close: () => void;
   });
   const first = back.querySelector('input, select, button.btn-primary') as HTMLElement | null;
   first?.focus?.({ preventScroll: true });
-  return { close, el: back.querySelector('[data-body]') as HTMLElement };
+  return { close, el: body };
 }
 
 export const TX_CATEGORIES: Record<string, string[]> = {
@@ -227,7 +261,7 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
   }
 
   fields.push(
-    `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" type="number" min="1" step="1" inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
+    `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" data-number inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
   );
 
   if (init?.lockAccounts) {

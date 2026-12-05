@@ -266,6 +266,20 @@ a.wallet-chip:hover { border-color: var(--primary); text-decoration: none; box-s
 #bottomnav a.active { color: var(--primary); background: var(--primary-soft); }
 #bottomnav svg { width: 23px; height: 23px; }
 
+.finance-grid { display: grid; gap: 16px; }
+.finance-section .section-heading { margin: 0 0 12px; }
+.finance-section .btn-primary { margin-bottom: 12px; }
+.finance-section input[type="month"] { width: auto; margin-bottom: 12px; }
+.finance-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.finance-list .row { gap: 8px; }
+.finance-list ~ .row { margin-top: 12px; }
+#finance-status:empty { display: none; }
+@media (min-width: 900px) {
+  .finance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .finance-section:has(#finance-reconcile), .finance-section:has([data-retry]),
+  .finance-section:has(#finance-history-more, #finance-history-new), #finance-status { grid-column: 1 / -1; }
+}
+
 /* ---------- page header ---------- */
 #pagehead { padding: 18px 14px 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 #pagehead .title { font-size: 23px; font-weight: 900; letter-spacing: -0.02em; }
@@ -516,6 +530,10 @@ table.data tr.clickable:hover td { background: var(--primary-soft); }
 .modal-header .icon-btn { width: 34px; height: 34px; min-height: 34px; padding: 7px; border-radius: 10px; flex: none; }
 .modal-header .icon-btn svg { width: 18px; height: 18px; }
 .modal-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 4px 14px 4px 4px; margin: -4px -6px -4px -4px; }
+@media (max-width: 899px) {
+  .modal-back { top: var(--modal-top, 0px); bottom: auto; height: var(--modal-height, 100dvh); }
+  .modal-back .modal { max-height: min(92dvh, 100%); }
+}
 @supports not selector(::-webkit-scrollbar) {
   :is(.modal-scroll, .drawer, .badge-pop-body),
   :is(.modal, .drawer, .badge-pop-body) * {
@@ -971,7 +989,7 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
   #bottomnav a { min-width: 0; min-height: 48px; gap: 4px; border-radius: 12px; font-size: 10px; font-weight: 550; color: var(--muted); }
   #bottomnav a.active { font-weight: 650; }
   #bottomnav svg { width: 21px; height: 21px; }
-  .modal { max-height: calc(100dvh - 24px); border-radius: 20px 20px 0 0; }
+  .modal-back .modal { max-height: min(calc(100dvh - 24px), 100%); border-radius: 20px 20px 0 0; }
 }
 @media (max-width: 359px) {
   #app, #pagehead { padding-left: 12px; padding-right: 12px; }

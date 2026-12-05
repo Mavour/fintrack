@@ -98,6 +98,17 @@ describe('HTTP IP and HTTPS deployments', () => {
     }
   });
 
+  it.runIf(fs.existsSync('dist/public/theme-init.js'))('keeps static traffic out of the API limit while still limiting API traffic', async () => {
+    const remoteAddress = '203.0.113.29';
+    for (let i = 0; i < 305; i++) {
+      expect((await app.inject({ url: '/theme-init.js', remoteAddress })).statusCode).toBe(200);
+    }
+    for (let i = 0; i < 300; i++) {
+      expect((await app.inject({ url: '/api/auth/me', remoteAddress })).statusCode).toBe(200);
+    }
+    expect((await app.inject({ url: '/api/auth/me', remoteAddress })).statusCode).toBe(429);
+  });
+
   it.runIf(fs.existsSync('dist/public/index.html'))('serves app HTML for page navigation and 404 for absent assets', async () => {
     const headers = { accept: 'text/html' };
     const page = await app.inject({ url: '/halaman', headers });

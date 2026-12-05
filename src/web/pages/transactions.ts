@@ -1,10 +1,12 @@
 import { api } from '../lib/api.js';
+import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
+import { readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal, txForm, wireCatOptions, wireTxAccounts, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
-import { isDesktop } from '../lib/state.js';
+import { isDesktop, isPrivat } from '../lib/state.js';
 
 interface Tx {
   id: number; kind: string; amount_idr: number; account_id: number | null;
@@ -36,6 +38,9 @@ const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const monthFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', month: 'long', year: 'numeric' });
 const dayFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const transactionLabels: Record<string, string> = {
+  expense: 'Pengeluaran', income: 'Pemasukan', transfer: 'Transfer', withdrawal: 'Tarik tunai',
+};
 
 /** Dipanggil dari luar (mis. quick action di main) setelah transaksi dibuat agar cache tidak basi. */
 export function invalidateTxCache(): void {
@@ -86,12 +91,19 @@ function flowClass(net: number): string {
   return net < 0 ? 'neg' : net > 0 ? 'pos' : '';
 }
 
+const showAmount = (amount: number): string => isPrivat() ? '••••••' : formatIdr(amount);
+
+function transactionAmount(tx: Tx): string {
+  const sign = isPrivat() ? '' : tx.kind === 'expense' ? '−' : tx.kind === 'income' ? '+' : '';
+  return sign + showAmount(tx.amount_idr);
+}
+
 function totals(rows: Tx[]): string {
   const { income, expense } = cashflow(rows);
   return `<dl class="tx-totals">
-    <div><dt>Pemasukan</dt><dd class="pos">${formatIdr(income)}</dd></div>
-    <div><dt>Pengeluaran</dt><dd class="neg">${formatIdr(expense)}</dd></div>
-    <div><dt>Selisih</dt><dd class="${flowClass(income - expense)}">${formatIdr(income - expense)}</dd></div>
+    <div><dt>Pemasukan</dt><dd class="pos">${showAmount(income)}</dd></div>
+    <div><dt>Pengeluaran</dt><dd class="neg">${showAmount(expense)}</dd></div>
+    <div><dt>Selisih</dt><dd class="${flowClass(income - expense)}">${showAmount(income - expense)}</dd></div>
   </dl>`;
 }
 
@@ -108,8 +120,8 @@ function calendar(month: string, groups: Map<string, Tx[]>): string {
     const { income, expense } = cashflow(dayRows);
     const net = income - expense;
     const compact = formatCompactIdr(net).replace(/Rp\s*/, '');
-    const amount = `${net > 0 ? '+' : ''}${compact}`;
-    const description = `${dayFormat.format(calendarDate(day))}, ${dayRows.length} transaksi${dayRows.length ? `, selisih ${formatIdr(net)}` : ''}`;
+    const amount = isPrivat() ? '•••' : `${net > 0 ? '+' : ''}${compact}`;
+    const description = `${dayFormat.format(calendarDate(day))}, ${dayRows.length} transaksi${dayRows.length && !isPrivat() ? `, selisih ${formatIdr(net)}` : ''}`;
     const label = `<span class="tx-day-number">${i + 1}</span>`;
     const current = day === today ? ' aria-current="date"' : '';
     if (!dayRows.length) return `<span class="tx-day tx-day-empty" aria-label="${escAttr(description)}"${current}>${label}</span>`;
@@ -288,7 +300,7 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
   const kind = new URLSearchParams(location.hash.split('?')[1] ?? '').get('baru');
   if (kind) {
     history.replaceState(null, '', '#/transaksi');
-    openNew(el, kind, accounts);
+    openNewTransaction(accounts, kind, (tx) => refreshAfterSave(el, tx));
   }
 }
 
@@ -303,7 +315,7 @@ function txTable(txs: Tx[], accName: Map<number, string>): string {
       (t) => `<tr><td style="white-space:nowrap">${escHtml(fmtTransactionDate(t.occurred_at))}</td>
       <td>${transactionNote(t) || '—'}${t.kind === 'transfer' ? `<div class="muted">→ ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}</div>` : ''}</td>
       <td>${escHtml(t.category)}</td><td>${escHtml(accName.get(t.account_id ?? -1) ?? '—')}</td>
-      <td style="text-align:right" class="${t.kind === 'expense' ? 'neg' : t.kind === 'income' ? 'pos' : ''}"><strong>${t.kind === 'expense' ? '−' : t.kind === 'income' ? '+' : ''}${formatIdr(t.amount_idr)}</strong></td>
+      <td style="text-align:right" class="${t.kind === 'expense' ? 'neg' : t.kind === 'income' ? 'pos' : ''}"><strong>${transactionAmount(t)}</strong></td>
       <td style="text-align:right;white-space:nowrap"><button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px">Ubah</button> <button class="btn-ghost" data-del="${t.id}" style="min-height:40px">Hapus</button></td></tr>`,
     )
     .join('')}</tbody></table>`;
@@ -315,40 +327,49 @@ function txCards(txs: Tx[], accName: Map<number, string>): string {
       const avatarBg = t.kind === 'expense' ? '#e5484d' : t.kind === 'income' ? '#0e9f6e' : '#2b3445';
       const avatarSign = t.kind === 'expense' ? '−' : t.kind === 'income' ? '+' : '⇄';
       const amtCls = t.kind === 'expense' ? 'neg' : t.kind === 'income' ? 'pos' : '';
-      const amtSign = t.kind === 'expense' ? '−' : t.kind === 'income' ? '+' : '';
       return `<div class="between tx-detail-row">
       <div class="row"><span class="avatar" style="width:38px;height:38px;font-size:15px;background:${avatarBg}">${avatarSign}</span>
       <div><strong>${escHtml(t.category)}</strong><div class="muted">${transactionNote(t)}${t.kind === 'transfer' ? ` → ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}` : ''} • ${escHtml(accName.get(t.account_id ?? -1) ?? '')} • ${escHtml(fmtTransactionDate(t.occurred_at))}</div></div></div>
-      <div style="text-align:right"><div class="${amtCls}"><strong>${amtSign}${formatIdr(t.amount_idr)}</strong></div>
+      <div style="text-align:right"><div class="${amtCls}"><strong>${transactionAmount(t)}</strong></div>
       <div class="row" style="gap:6px;justify-content:flex-end;margin-top:4px"><button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Ubah</button><button class="btn-ghost" data-del="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Hapus</button></div></div></div>`;
     })
     .join('');
 }
 
-function openNew(el: HTMLElement, kind: string, accounts: AccountRef[]): void {
-  if (accounts.length === 0) {
+export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved: (tx: Tx) => void): void {
+  if (document.querySelector('.modal-back')) return;
+  const activeAccounts = accounts.filter((account) => account.is_active);
+  if (activeAccounts.length === 0) {
     location.hash = '#/akun';
     return;
   }
-  const { close, el: body } = openModal('Catat Transaksi', txForm(accounts, kind));
+  const { close, el: body } = openModal('Catat Transaksi', txForm(activeAccounts, kind));
   wireCatOptions(body);
-  wireTxAccounts(body, accounts);
-  (body.querySelector('#f-save') as HTMLButtonElement).onclick = async () => {
+  wireTxAccounts(body, activeAccounts);
+  const save = body.querySelector<HTMLButtonElement>('#f-save')!;
+  const type = body.querySelector<HTMLSelectElement>('#f-kind')!;
+  save.onclick = async () => {
+    if (save.disabled) return;
+    save.disabled = type.disabled = true;
+    save.classList.add('btn-loading');
     const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
     try {
-      const saved = await api.post('/api/transactions', {
+      const date = v('#f-date');
+      const saved = await postFinance('/api/transactions', {
         kind: v('#f-kind'),
-        amount_idr: Number((body.querySelector('#f-amount') as HTMLInputElement).value),
+        amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
         account_id: Number(v('#f-acc')),
         ...(['transfer', 'withdrawal'].includes(v('#f-kind')) ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || 'Lainnya',
         note: v('#f-note'),
-        occurred_at: readOccurredAt(body),
-      }) as Tx;
+        ...(date ? { occurred_at: readOccurredAt(body) } : {}),
+      }, transactionLabels[v('#f-kind')] ?? 'Transaksi') as Tx;
       close();
-      refreshAfterSave(el, saved);
+      onSaved(saved);
     } catch (e) {
       alert((e as Error).message);
+      save.disabled = type.disabled = false;
+      save.classList.remove('btn-loading');
     }
   };
 }
@@ -378,7 +399,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
     try {
       const saved = await api.patch(`/api/transactions/${tx.id}`, {
-        amount_idr: Number(v('#f-amount')),
+        amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
         account_id: Number(v('#f-acc')),
         ...(tx.kind === 'transfer' ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || tx.category,

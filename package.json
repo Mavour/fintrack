@@ -10,7 +10,7 @@
     "dev:web": "vite",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:web\"",
     "test": "vitest run",
-    "test:browser": "node tests/browser/deployment.mjs",
+    "test:browser": "node tests/browser/deployment.mjs && node tests/browser/financialFlows.mjs",
     "test:watch": "vitest",
     "lint": "eslint scripts ecosystem.config.cjs eslint.config.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit",

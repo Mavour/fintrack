@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import { saveFinanceRequest } from '../services/financeRequest.js';
 import {
   listTransactions,
   createTransaction,
@@ -41,7 +42,8 @@ export function registerTransactionRoutes(app: FastifyInstance, db: Database.Dat
 
   app.post('/api/transactions', async (req, reply) => {
     try {
-      return reply.code(201).send(createTransaction(db, CreateTxSchema.parse(req.body)));
+      const input = CreateTxSchema.parse(req.body);
+      return reply.code(201).send(saveFinanceRequest(db, req.headers['idempotency-key'], 'transaction', input, () => createTransaction(db, input)));
     } catch (e: unknown) {
       const err = e as { statusCode?: number; message?: string };
       return reply.code(err.statusCode ?? 400).send({ error: err.message ?? 'Invalid transaction' });

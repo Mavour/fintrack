@@ -57,19 +57,23 @@ async function req(path: string, init?: RequestInit): Promise<unknown> {
     if (cacheable && snapshots.has(path)) return structuredClone(snapshots.get(path));
     throw new ApiError('Koneksi tertunda. Mencoba lagi otomatis.', 0, retryAt);
   }
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/api/auth/login') {
     clearApiSnapshots();
     setAuthed(false);
     if (!location.hash.startsWith('#/masuk')) location.hash = '#/masuk';
     throw new ApiError('Belum masuk', 401);
   }
-  const json = await res.json().catch(() => ({}));
+  const json: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (read && (res.status === 429 || res.status >= 500)) {
       pauseReads(res.status === 429 ? waitFromHeader(res.headers.get('Retry-After')) : 30_000);
       if (cacheable && snapshots.has(path)) return structuredClone(snapshots.get(path));
     }
-    throw new ApiError((json as { error?: string }).error ?? `HTTP ${res.status}`, res.status, read ? retryAt : 0);
+    throw new ApiError((json as { error?: string } | null | undefined)?.error ?? `HTTP ${res.status}`, res.status, read ? retryAt : 0);
+  }
+  if (!read && new Headers(init?.headers).has('Idempotency-Key') &&
+      (json == null || typeof json !== 'object' || Array.isArray(json) || Object.keys(json).length === 0)) {
+    throw new Error('Server belum mengonfirmasi penyimpanan.');
   }
   if (cacheable) {
     rememberApiSnapshot(path, json);
@@ -99,7 +103,7 @@ function get(path: string): Promise<unknown> {
 
 export const api = {
   get,
-  post: (p: string, body: unknown) => req(p, { method: 'POST', body: JSON.stringify(body) }),
+  post: (p: string, body: unknown, headers?: Record<string, string>) => req(p, { method: 'POST', body: JSON.stringify(body), headers }),
   put: (p: string, body: unknown) => req(p, { method: 'PUT', body: JSON.stringify(body) }),
   patch: (p: string, body: unknown) => req(p, { method: 'PATCH', body: JSON.stringify(body) }),
   del: (p: string) => req(p, { method: 'DELETE' }),

@@ -4,6 +4,7 @@ import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
 import { listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
+import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
 
 export const TxKindSchema = z.enum(['expense', 'income', 'transfer']);
 export type TxKind = z.infer<typeof TxKindSchema>;
@@ -154,6 +155,12 @@ export function requireActiveBank(db: Database.Database, id: number): void {
   }
 }
 
+function requireActiveTxAccount(db: Database.Database, id: number): void {
+  const account = getAccount(db, id);
+  if (!account) throw Object.assign(new Error(`Account ${id} not found`), { statusCode: 404 });
+  if (!account.is_active) throw Object.assign(new Error('Pilih akun yang aktif.'), { statusCode: 400 });
+}
+
 function requireCashWithdrawalAccount(db: Database.Database, id: number, type: 'bank' | 'cash'): void {
   const account = getAccount(db, id);
   if (account?.type !== type || !account.is_active) {
@@ -161,7 +168,7 @@ function requireCashWithdrawalAccount(db: Database.Database, id: number, type: '
   }
 }
 
-export function createTransaction(db: Database.Database, input: CreateTxInput): Tx {
+export function createTransaction(db: Database.Database, input: CreateTxInput, audit = true): Tx {
   const request = CreateTxSchema.parse(input);
   const parsed = {
     ...request,
@@ -189,12 +196,18 @@ export function createTransaction(db: Database.Database, input: CreateTxInput): 
     if (request.kind === 'withdrawal') {
       requireCashWithdrawalAccount(db, parsed.account_id, 'bank');
       requireCashWithdrawalAccount(db, parsed.to_account_id!, 'cash');
+    } else {
+      requireActiveTxAccount(db, parsed.account_id);
+      if (parsed.kind === 'transfer') requireActiveTxAccount(db, parsed.to_account_id!);
     }
+    const ids = [parsed.account_id, parsed.to_account_id];
+    const before = audit ? snapshotBalances(db, ...ids) : [];
     adjustBalances(db, undefined, { ...parsed, to_account_id: parsed.to_account_id ?? null });
-    return insert();
+    const tx = getTransaction(db, Number(insert().lastInsertRowid))!;
+    if (audit) recordFinanceChange(db, 'create', tx.id, { accounts: before }, { tx, accounts: snapshotBalances(db, ...ids) });
+    return tx;
   });
-  const info = atomic.immediate();
-  return getTransaction(db, Number(info.lastInsertRowid))!;
+  return atomic.immediate();
 }
 
 export function createInvestmentWithdrawal(db: Database.Database, input: z.infer<typeof InvestmentWithdrawalSchema>): Tx {
@@ -213,10 +226,13 @@ export function createInvestmentWithdrawal(db: Database.Database, input: z.infer
     }
     // Manual holdings supply units. Wallet holdings are updated by the wallet sync.
     const withdrawn = payment.source === 'manual' ? withdrawAssetUnits(db, symbol, payment.qty) : null;
-    const tx = createTransaction(db, { ...payment, kind: 'income', category: 'Pencairan Investasi' });
+    const before = snapshotBalances(db, payment.account_id);
+    const tx = createTransaction(db, { ...payment, kind: 'income', category: 'Pencairan Investasi' }, false);
     db.prepare('INSERT INTO investment_withdrawals (transaction_id, symbol, asset_id, qty, cost_idr, wallet_asset_key) VALUES (?, ?, ?, ?, ?, ?)')
       .run(tx.id, symbol, withdrawn?.asset_id ?? null, withdrawn?.qty ?? null, withdrawn?.cost_idr ?? null, walletKey);
-    return { ...tx, investment_symbol: symbol, investment_asset_key: walletKey };
+    const result = { ...tx, investment_symbol: symbol, investment_asset_key: walletKey };
+    recordFinanceChange(db, 'create', tx.id, { accounts: before }, { tx: result, accounts: snapshotBalances(db, payment.account_id) });
+    return result;
   }).immediate();
 }
 
@@ -260,11 +276,17 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
     };
     validateShape(next);
     const withdrawal = existing.kind === 'transfer' && existing.category === 'Tarik Tunai';
-    if (withdrawal) {
-      if (next.account_id !== existing.account_id) requireCashWithdrawalAccount(db, next.account_id!, 'bank');
-      if (next.to_account_id !== existing.to_account_id) requireCashWithdrawalAccount(db, next.to_account_id!, 'cash');
+    if (next.account_id !== existing.account_id) {
+      if (withdrawal) requireCashWithdrawalAccount(db, next.account_id!, 'bank');
+      else if (existing.investment_symbol) requireActiveBank(db, next.account_id!);
+      else requireActiveTxAccount(db, next.account_id!);
     }
-    if (existing.investment_symbol && next.account_id !== existing.account_id) requireActiveBank(db, next.account_id!);
+    if (next.kind === 'transfer' && next.to_account_id !== existing.to_account_id) {
+      if (withdrawal) requireCashWithdrawalAccount(db, next.to_account_id!, 'cash');
+      else requireActiveTxAccount(db, next.to_account_id!);
+    }
+    const ids = [existing.account_id, existing.to_account_id, next.account_id, next.to_account_id];
+    const before = { tx: existing, accounts: snapshotBalances(db, ...ids) };
     adjustBalances(db, existing, next);
     db.prepare(
       `UPDATE transactions SET amount_idr = ?, account_id = ?, to_account_id = ?, category = ?, note = ?, occurred_at = ? WHERE id = ?`,
@@ -274,7 +296,9 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       next.note, next.occurred_at,
       id,
     );
-    return getTransaction(db, id)!;
+    const updated = getTransaction(db, id)!;
+    recordFinanceChange(db, 'update', id, before, { tx: updated, accounts: snapshotBalances(db, ...ids) });
+    return updated;
   });
   return atomic.immediate();
 }
@@ -283,6 +307,8 @@ export function deleteTransaction(db: Database.Database, id: number): void {
   const atomic = db.transaction(() => {
     const existing = getTransaction(db, id);
     if (!existing) throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
+    const ids = [existing.account_id, existing.to_account_id];
+    const before = { tx: existing, accounts: snapshotBalances(db, ...ids) };
     adjustBalances(db, existing);
     if (existing.investment_symbol) {
       const withdrawn = db.prepare('SELECT asset_id, qty, cost_idr FROM investment_withdrawals WHERE transaction_id = ? AND asset_id IS NOT NULL')
@@ -290,6 +316,7 @@ export function deleteTransaction(db: Database.Database, id: number): void {
       if (withdrawn) restoreWithdrawnAsset(db, withdrawn);
     }
     db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+    recordFinanceChange(db, 'delete', id, before, { accounts: snapshotBalances(db, ...ids) });
   });
   atomic.immediate();
 }

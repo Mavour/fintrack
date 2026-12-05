@@ -5,12 +5,14 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import path from 'node:path';
 import fs from 'node:fs';
+import { ZodError } from 'zod';
 import { getDatabase } from './db/database.js';
 import { getConfig } from './config.js';
 import { logger } from './logger.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerPortfolioRoutes } from './routes/portfolio.js';
+import { registerFinanceRoutes } from './routes/finance.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerWalletRoutes } from './routes/wallets.js';
 import { registerAuthRoutes, ensurePassword, isSessionValid, getPasswordHash } from './routes/auth.js';
@@ -56,14 +58,19 @@ export async function buildApp() {
       },
     });
   });
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  await app.register(rateLimit, {
+    max: 300,
+    timeWindow: '1 minute',
+    allowList: (req) => !req.url.startsWith('/api/'),
+  });
 
   app.get('/health', async () => ({ ok: true, time: new Date().toISOString() }));
 
   // WAJIB sebelum registrasi route: handler lookup terjadi saat route didaftar,
   // dipasang belakangan = route lama lolos ke default 500 (bocor detail Zod).
   app.setErrorHandler((err: Error, _req, reply) => {
-    const status = (err as { statusCode?: number }).statusCode ?? (err.name === 'ZodError' ? 400 : 500);
+    if (err instanceof ZodError) return reply.code(400).send({ error: err.issues[0]?.message ?? 'Periksa isian formulir.' });
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
     logger.error({ err }, 'request failed');
     reply.code(status).send({ error: status === 500 ? 'Kesalahan server' : err.message });
   });
@@ -84,6 +91,7 @@ export async function buildApp() {
   registerAccountRoutes(app, db);
   registerTransactionRoutes(app, db);
   registerPortfolioRoutes(app, db);
+  registerFinanceRoutes(app, db);
   registerDashboardRoutes(app, db);
   registerWalletRoutes(app, db);
   registerEventRoutes(app);

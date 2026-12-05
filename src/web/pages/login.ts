@@ -43,11 +43,12 @@ export async function renderLogin(el: HTMLElement): Promise<void> {
     pw.select();
   };
   const go = async (): Promise<void> => {
+    const btn = document.getElementById('go') as HTMLButtonElement;
+    if (btn.disabled) return;
     if (!pw.value) {
       fail('Isi dulu kode aksesnya.');
       return;
     }
-    const btn = document.getElementById('go') as HTMLButtonElement;
     btn.disabled = true;
     btn.classList.add('btn-loading');
     try {

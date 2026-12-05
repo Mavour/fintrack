@@ -2,6 +2,7 @@ import { api, isTemporaryApiError } from '../lib/api.js';
 import { renderContent } from '../lib/patchContent.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
 import { formatIdr, timeAgo } from '../lib/format.js';
+import { readNumber } from '../lib/numericInput.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal } from '../components/modal.js';
 import { isPrivat } from '../lib/state.js';
@@ -29,7 +30,7 @@ export function openAddAccountModal(onSaved: () => void): void {
   const { close, el: body } = openModal('Akun Baru', `
     <label for="c-name">Nama</label><input id="c-name" placeholder="BCA" />
     <label for="c-type">Tipe</label><select id="c-type"><option value="bank">bank</option><option value="e_wallet">e_wallet</option><option value="cash">cash</option></select>
-    <label for="c-bal">Saldo awal (Rp)</label><input id="c-bal" type="number" min="0" value="0" inputmode="numeric" />
+    <label for="c-bal">Saldo awal (Rp)</label><input id="c-bal" data-number value="0" inputmode="numeric" />
     <button class="btn-primary" id="c-save">Simpan</button>`);
   (body.querySelector('#c-save') as HTMLButtonElement).onclick = async (e) => {
     const btn = e.target as HTMLButtonElement;
@@ -38,7 +39,7 @@ export function openAddAccountModal(onSaved: () => void): void {
     btn.classList.add('btn-loading');
     const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
     try {
-      await api.post('/api/accounts', { name: v('#c-name'), type: v('#c-type'), balance_idr: Number(v('#c-bal')) });
+      await api.post('/api/accounts', { name: v('#c-name'), type: v('#c-type'), balance_idr: readNumber(body.querySelector('#c-bal')!) });
       close();
       onSaved();
     } catch (err) {
@@ -153,8 +154,10 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
       const cur = accounts.find((a) => String(a.id) === id)!;
       const { close, el: body } = openModal(`Ubah ${cur.name}`, `
         <label for="c-name">Nama</label><input id="c-name" value="${escAttr(cur.name)}" />
-        <label for="c-bal">Saldo (Rp)</label><input id="c-bal" type="number" min="0" value="${cur.balance_idr}" inputmode="numeric" />
+        <label for="c-bal">Saldo (Rp)</label><input id="c-bal" data-number value="${cur.balance_idr}" inputmode="numeric" />
         <button class="btn-primary" id="c-save">Simpan</button>`);
+      const balanceField = body.querySelector<HTMLInputElement>('#c-bal')!;
+      const originalBalance = balanceField.value;
       (body.querySelector('#c-save') as HTMLButtonElement).onclick = async (e) => {
         const btn = e.target as HTMLButtonElement;
         if (btn.disabled) return;
@@ -163,7 +166,7 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
         try {
           await api.patch(`/api/accounts/${id}`, {
             name: (body.querySelector('#c-name') as HTMLInputElement).value,
-            balance_idr: Number((body.querySelector('#c-bal') as HTMLInputElement).value),
+            ...(balanceField.value !== originalBalance && balanceField.value.trim() ? { balance_idr: readNumber(balanceField) } : {}),
           });
           close();
           renderAccounts(el);

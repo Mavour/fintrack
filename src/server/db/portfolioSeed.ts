@@ -30,6 +30,13 @@ export function restorePortfolioSeed(db: Database.Database, replace = false, dat
       // These are imported balances, not transaction reversals. Never apply bookkeeping effects.
       db.prepare('DELETE FROM transactions').run();
       db.prepare('DELETE FROM wealth_history').run();
+      // An older database may be restored before the next app startup runs migrations.
+      const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+      for (const table of ['finance_history', 'monthly_budgets', 'recurring_transactions']) {
+        if (hasTable.get(table)) db.prepare(`DELETE FROM ${table}`).run();
+      }
+      // Retire old confirmations while keeping their keys protected against replay.
+      if (hasTable.get('finance_requests')) db.prepare("UPDATE finance_requests SET response_json = 'null'").run();
       for (const table of [...TABLES].reverse()) db.prepare(`DELETE FROM ${table}`).run();
     }
     for (const table of TABLES) {

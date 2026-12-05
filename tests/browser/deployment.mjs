@@ -127,7 +127,8 @@ try {
     await dialog.getByRole('button', { name: 'Withdraw' }).click();
     await dialog.getByRole('status').getByText('Isi jumlah yang dicairkan.').waitFor({ timeout: 3000 });
     await dialog.getByLabel('Jumlah yang dicairkan').fill(qty);
-    await dialog.getByLabel('Rupiah bersih yang diterima').fill('10.500');
+    await dialog.getByLabel('Rupiah bersih yang diterima').fill('10500');
+    assert.equal(await dialog.getByLabel('Rupiah bersih yang diterima').inputValue(), '10.500');
     const saved = page.waitForResponse((res) => res.url().endsWith('/api/portfolio/withdrawals') && res.request().method() === 'POST');
     await dialog.getByRole('button', { name: 'Withdraw' }).click();
     assert.equal((await saved).status(), 201);
@@ -139,7 +140,89 @@ try {
     await detail.getByText(remaining, { exact: true }).waitFor();
     await detail.getByRole('button', { name: 'Tutup' }).click();
   }
-  console.log('Chromium passed: PWA release switch, API cache, live valuation, private DLMM fees and investment withdrawals');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/akun');
+  await page.locator('#btn-add').click();
+  const account = page.getByRole('dialog', { name: 'Akun Baru' });
+  await account.getByLabel('Nama').fill('Bank keyboard test');
+  const balance = account.getByLabel('Saldo awal (Rp)');
+  await balance.fill('');
+  await balance.pressSequentially('1000000');
+  assert.equal(await balance.inputValue(), '1.000.000');
+  await balance.press('Home');
+  await balance.press('Delete');
+  assert.equal(await balance.inputValue(), '000.000');
+  await balance.press('Home');
+  await balance.press('1');
+  assert.equal(await balance.inputValue(), '1.000.000');
+  await account.getByRole('button', { name: 'Simpan' }).click();
+  await account.waitFor({ state: 'hidden' });
+  assert.equal(db.prepare("SELECT balance_idr FROM accounts WHERE name = 'Bank keyboard test'").get()?.balance_idr, 1000000);
+
+  await page.goto('/#/portofolio');
+  // Simulate the visual viewport changes a mobile keyboard sends to the page.
+  await page.evaluate(() => {
+    const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+  });
+  await page.locator('[data-f="Saham"]').click();
+  await page.locator('#btn-add').click();
+  const add = page.getByRole('dialog', { name: 'Tambah Aset' });
+  const qty = '646,92374';
+  await add.getByLabel('Simbol').fill('XPL');
+  await add.getByLabel('Jumlah (qty)').fill('1,2.3');
+  const invalidAlert = page.waitForEvent('dialog').then(async (alert) => {
+    const message = alert.message();
+    await alert.dismiss();
+    return message;
+  });
+  await add.getByRole('button', { name: 'Simpan' }).click();
+  assert.match(await invalidAlert, /Gunakan koma untuk desimal/);
+  await add.getByLabel('Jumlah (qty)').fill(qty);
+  await add.getByLabel('Harga beli rata-rata').fill('1000000');
+  assert.equal(await add.getByLabel('Harga beli rata-rata').inputValue(), '1.000.000');
+  await page.locator('#a-cost').evaluate((field) => {
+    window.visualViewport.height = 290;
+    window.visualViewport.offsetTop = 50;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+    field.focus({ preventScroll: true });
+  });
+  await page.waitForFunction(() => {
+    const field = document.getElementById('a-cost');
+    const box = field.getBoundingClientRect();
+    const area = field.closest('.modal-scroll').getBoundingClientRect();
+    const sheet = field.closest('.modal').getBoundingClientRect();
+    return sheet.bottom <= 341 && box.bottom <= area.bottom && box.top >= area.top;
+  });
+  await page.evaluate(() => {
+    window.visualViewport.height = 844;
+    window.visualViewport.offsetTop = 0;
+    window.visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await add.getByRole('button', { name: 'Simpan' }).click();
+  const xpl = page.locator('[data-edit="XPL"]:visible');
+  await xpl.waitFor();
+  assert.deepEqual(db.prepare("SELECT qty, avg_buy_price_idr FROM assets WHERE symbol = 'XPL'").get(), {
+    qty: qty.replace(',', '.'), avg_buy_price_idr: 1000000,
+  });
+  assert.match(await xpl.locator('[data-live-price]').innerText(), /—/);
+  await page.reload();
+  await xpl.click();
+  await page.getByRole('dialog', { name: 'Detail XPL' }).getByRole('button', { name: 'Ubah aset' }).click();
+  const edit = page.getByRole('dialog', { name: 'Ubah XPL' });
+  assert.equal(await edit.getByLabel('Jumlah (qty)').inputValue(), qty);
+  const editedQty = '0.1234567890123456789';
+  await edit.getByLabel('Jumlah (qty)').fill(`1.234,${editedQty.split('.')[1]}`);
+  assert.equal(await edit.getByLabel('Jumlah (qty)').inputValue(), `1.234,${editedQty.split('.')[1]}`);
+  await edit.getByLabel('Jumlah (qty)').fill(editedQty);
+  await edit.getByLabel('Harga/NAB sekarang manual').fill('1.234,56');
+  await edit.getByRole('button', { name: 'Simpan' }).click();
+  await edit.waitFor({ state: 'hidden' });
+  assert.equal(db.prepare("SELECT price_idr FROM price_cache WHERE symbol = 'XPL'").get()?.price_idr, 1234.56);
+  await page.reload();
+  await xpl.click();
+  await page.getByRole('dialog', { name: 'Detail XPL' }).getByText(editedQty, { exact: true }).waitFor();
+  console.log('Chromium passed: PWA updates, portfolio asset creation and editing, and investment withdrawals');
 } finally {
   await browser?.close();
   if (proxy) await new Promise((resolve) => proxy.close(resolve));

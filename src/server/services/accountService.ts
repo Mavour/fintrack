@@ -4,17 +4,20 @@ import { z } from 'zod';
 export const AccountTypeSchema = z.enum(['bank', 'e_wallet', 'cash']);
 export type AccountType = z.infer<typeof AccountTypeSchema>;
 
+const accountName = z.string().trim().min(1, 'Isi nama akun.').max(80);
+const accountBalance = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
 export const CreateAccountSchema = z.object({
-  name: z.string().min(1).max(80),
+  name: accountName,
   type: AccountTypeSchema,
-  balance_idr: z.number().int().min(0),
+  balance_idr: accountBalance,
 });
 export type CreateAccountInput = z.infer<typeof CreateAccountSchema>;
 
 export const UpdateAccountSchema = z.object({
-  name: z.string().min(1).max(80).optional(),
+  name: accountName.optional(),
   type: AccountTypeSchema.optional(),
-  balance_idr: z.number().int().min(0).optional(),
+  balance_idr: accountBalance.optional(),
   is_active: z.boolean().optional(),
 });
 export type UpdateAccountInput = z.infer<typeof UpdateAccountSchema>;
