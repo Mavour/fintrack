@@ -409,6 +409,13 @@ try {
   assert.equal(await dialog.locator('#f-note').inputValue(), 'Simpan putus QA');
   await save();
   assert.equal(db.prepare("SELECT COUNT(*) FROM transactions WHERE note = 'Simpan putus QA'").pluck().get(), 2);
+  const beforeDeposit = [balance(1), balance(3)];
+  await openTx('deposit', 'Setor tunai QA', '20000', '3', '1');
+  assert.deepEqual(await dialog.locator('#f-acc option').allTextContents(), ['Tunai QA']);
+  assert.deepEqual(await dialog.locator('#f-to option').allTextContents(), ['Bank QA Baru']);
+  await save();
+  assert.equal(tx('Setor tunai QA').category, 'Setor Tunai');
+  assert.deepEqual([balance(1), balance(3)], [beforeDeposit[0] + 20000, beforeDeposit[1] - 20000]);
   await page.locator('#bottomnav a[href="#/"]').click();
   await page.locator('[data-add-acc]').click();
   await dialog.getByRole('button', { name: 'Tutup' }).click();

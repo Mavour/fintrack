@@ -4,6 +4,7 @@ import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
 import { listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
+import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
 import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
 
 export const TxKindSchema = z.enum(['expense', 'income', 'transfer']);
@@ -54,7 +55,7 @@ const OccurredAtSchema = z.string().transform((value, ctx) => {
 });
 
 export const CreateTxSchema = z.object({
-  kind: z.enum(['expense', 'income', 'transfer', 'withdrawal']),
+  kind: z.enum(['expense', 'income', 'transfer', 'withdrawal', 'deposit']),
   amount_idr: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   account_id: z.number().int().positive(),
   to_account_id: z.number().int().positive().nullable().optional(),
@@ -171,19 +172,22 @@ function requireActiveTxAccount(db: Database.Database, id: number): void {
   if (!account.is_active) throw Object.assign(new Error('Pilih akun yang aktif.'), { statusCode: 400 });
 }
 
-function requireCashWithdrawalAccount(db: Database.Database, id: number, type: 'bank' | 'cash'): void {
+function requireCashTransferAccount(db: Database.Database, id: number, type: 'bank' | 'cash', kind: keyof typeof cashTransfers): void {
   const account = getAccount(db, id);
   if (account?.type !== type || !account.is_active) {
-    throw Object.assign(new Error('Tarik tunai harus dari akun bank aktif ke akun tunai aktif'), { statusCode: 400 });
+    const message = kind === 'deposit' ? 'Setor tunai harus dari akun tunai aktif ke akun bank aktif'
+      : 'Tarik tunai harus dari akun bank aktif ke akun tunai aktif';
+    throw Object.assign(new Error(message), { statusCode: 400 });
   }
 }
 
 export function createTransaction(db: Database.Database, input: CreateTxInput, audit = true): Tx {
   const request = CreateTxSchema.parse(input);
+  const cashKind = cashTransferKind(request.kind, request.category);
   const parsed = {
     ...request,
-    kind: request.kind === 'withdrawal' ? 'transfer' as const : request.kind,
-    category: request.kind === 'withdrawal' ? 'Tarik Tunai' : request.category,
+    kind: request.kind === 'withdrawal' || request.kind === 'deposit' ? 'transfer' as const : request.kind,
+    category: cashKind ? cashTransfers[cashKind].category : request.category,
   };
   validateShape(parsed);
   const occurred = parsed.occurred_at ?? new Date().toISOString();
@@ -203,9 +207,9 @@ export function createTransaction(db: Database.Database, input: CreateTxInput, a
         occurred,
       );
   const atomic = db.transaction(() => {
-    if (request.kind === 'withdrawal') {
-      requireCashWithdrawalAccount(db, parsed.account_id, 'bank');
-      requireCashWithdrawalAccount(db, parsed.to_account_id!, 'cash');
+    if (cashKind) {
+      requireCashTransferAccount(db, parsed.account_id, cashTransfers[cashKind].from, cashKind);
+      requireCashTransferAccount(db, parsed.to_account_id!, cashTransfers[cashKind].to, cashKind);
     } else {
       requireActiveTxAccount(db, parsed.account_id);
       if (parsed.kind === 'transfer') requireActiveTxAccount(db, parsed.to_account_id!);
@@ -275,24 +279,25 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
   const atomic = db.transaction(() => {
     const existing = getTransaction(db, id);
     if (!existing) throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
+    const previousCashKind = cashTransferKind(existing.kind, existing.category);
     const next = {
       ...existing,
       amount_idr: parsed.amount_idr ?? existing.amount_idr,
       account_id: parsed.account_id ?? existing.account_id,
       to_account_id: parsed.to_account_id === undefined ? existing.to_account_id : parsed.to_account_id,
-      category: parsed.category ?? existing.category,
+      category: previousCashKind || existing.investment_symbol ? existing.category : parsed.category ?? existing.category,
       note: parsed.note ?? existing.note,
       occurred_at: parsed.occurred_at ?? existing.occurred_at,
     };
     validateShape(next);
-    const withdrawal = existing.kind === 'transfer' && existing.category === 'Tarik Tunai';
-    if (next.account_id !== existing.account_id) {
-      if (withdrawal) requireCashWithdrawalAccount(db, next.account_id!, 'bank');
+    const cashKind = cashTransferKind(next.kind, next.category);
+    if (next.account_id !== existing.account_id || cashKind !== previousCashKind) {
+      if (cashKind) requireCashTransferAccount(db, next.account_id!, cashTransfers[cashKind].from, cashKind);
       else if (existing.investment_symbol) requireActiveBank(db, next.account_id!);
       else requireActiveTxAccount(db, next.account_id!);
     }
-    if (next.kind === 'transfer' && next.to_account_id !== existing.to_account_id) {
-      if (withdrawal) requireCashWithdrawalAccount(db, next.to_account_id!, 'cash');
+    if (next.kind === 'transfer' && (next.to_account_id !== existing.to_account_id || cashKind !== previousCashKind)) {
+      if (cashKind) requireCashTransferAccount(db, next.to_account_id!, cashTransfers[cashKind].to, cashKind);
       else requireActiveTxAccount(db, next.to_account_id!);
     }
     const ids = [existing.account_id, existing.to_account_id, next.account_id, next.to_account_id];
@@ -302,7 +307,7 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       `UPDATE transactions SET amount_idr = ?, account_id = ?, to_account_id = ?, category = ?, note = ?, occurred_at = ? WHERE id = ?`,
     ).run(
       next.amount_idr, next.account_id, next.to_account_id,
-      withdrawal || existing.investment_symbol ? existing.category : next.category,
+      next.category,
       next.note, next.occurred_at,
       id,
     );

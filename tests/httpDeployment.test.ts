@@ -98,6 +98,23 @@ describe('HTTP IP and HTTPS deployments', () => {
     }
   });
 
+  it.runIf(fs.existsSync('dist/public/index.html'))('serves the iPhone Home Screen icon and PNG manifest icons', async () => {
+    const home = await app.inject('/');
+    expect(home.body).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"');
+    const manifest = await app.inject('/manifest.webmanifest');
+    expect(manifest.json().icons).toEqual(expect.arrayContaining([
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ]));
+    for (const [url, size] of [['/apple-touch-icon.png', 180], ['/icon-192.png', 192], ['/icon-512.png', 512]] as const) {
+      const response = await app.inject(url);
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-type']).toBe('image/png');
+      expect(response.rawPayload.readUInt32BE(16)).toBe(size);
+      expect(response.rawPayload.readUInt32BE(20)).toBe(size);
+    }
+  });
+
   it.runIf(fs.existsSync('dist/public/theme-init.js'))('keeps static traffic out of the API limit while still limiting API traffic', async () => {
     const remoteAddress = '203.0.113.29';
     for (let i = 0; i < 305; i++) {

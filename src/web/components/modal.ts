@@ -1,6 +1,7 @@
 import { icons } from './icons.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { api } from '../lib/api.js';
+import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
 import { wireNumericInputs } from '../lib/numericInput.js';
 import { toWitaInput, fromWitaInput } from '../../shared/time.js';
 
@@ -73,7 +74,8 @@ export const TX_CATEGORIES: Record<string, string[]> = {
   expense: ['Makan', 'Transport', 'Belanja', 'Hiburan', 'Kesehatan', 'Pendidikan', 'Tagihan', 'Rumah Tangga', 'Lainnya'],
   income: ['Gaji', 'Bonus', 'Hadiah', 'Bunga & Dividen', 'Lainnya'],
   transfer: ['Pindah Dana'],
-  withdrawal: ['Tarik Tunai'],
+  withdrawal: [cashTransfers.withdrawal.category],
+  deposit: [cashTransfers.deposit.category],
   investment_withdrawal: ['Pencairan Investasi'],
 };
 
@@ -84,7 +86,7 @@ export interface TxAccountRef {
   is_active: number;
 }
 
-/** Withdrawal selects a bank and defaults to the first active cash account. */
+/** Cash transfers only offer active accounts that match their direction. */
 export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): void {
   const kind = body.querySelector('#f-kind') as HTMLSelectElement;
   const from = body.querySelector('#f-acc') as HTMLSelectElement;
@@ -101,26 +103,28 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
     if (rows.some((a) => String(a.id) === previous)) select.value = previous;
   };
   const sync = () => {
-    const withdrawal = kind.value === 'withdrawal';
+    const cashKind = cashTransferKind(kind.value);
+    const cashTransfer = cashKind ? cashTransfers[cashKind] : undefined;
     const investment = kind.value === 'investment_withdrawal';
     const editing = kind.tagName === 'INPUT';
-    const current = (a: TxAccountRef, field: HTMLSelectElement) => editing && String(a.id) === field.value;
-    const banks = withdrawal || investment
-      ? accounts.filter((a) => (a.type === 'bank' && a.is_active) || current(a, from))
+    const eligible = (field: HTMLSelectElement, type?: 'bank' | 'cash') => type
+      ? accounts.filter((a) => (a.type === type && a.is_active) || (editing && String(a.id) === field.value))
       : accounts;
-    const cash = withdrawal
-      ? accounts.filter((a) => (a.type === 'cash' && a.is_active) || current(a, to))
-      : accounts;
-    fill(from, banks, 'Belum ada akun bank aktif');
-    fill(to, cash, 'Belum ada akun tunai aktif');
-    toWrap.style.display = kind.value === 'transfer' || withdrawal ? 'block' : 'none';
-    body.querySelector('label[for="f-acc"]')!.textContent = withdrawal ? 'Dari bank'
+    const sources = eligible(from, investment ? 'bank' : cashTransfer?.from);
+    const destinations = eligible(to, cashTransfer?.to);
+    fill(from, sources, cashKind === 'deposit' ? 'Belum ada akun tunai aktif' : 'Belum ada akun bank aktif');
+    fill(to, destinations, cashKind === 'deposit' ? 'Belum ada akun bank aktif' : 'Belum ada akun tunai aktif');
+    toWrap.style.display = kind.value === 'transfer' || cashTransfer ? 'block' : 'none';
+    body.querySelector('label[for="f-acc"]')!.textContent = cashKind === 'deposit' ? 'Dari akun tunai'
+      : cashKind === 'withdrawal' ? 'Dari bank'
       : investment ? 'Rekening tujuan' : kind.value === 'income' ? 'Masuk ke akun' : 'Dari akun';
-    body.querySelector('label[for="f-to"]')!.textContent = withdrawal ? 'Masuk ke akun tunai' : 'Ke akun';
-    hint.hidden = !withdrawal;
-    const missing = withdrawal && (!banks.length || !cash.length);
+    body.querySelector('label[for="f-to"]')!.textContent = cashKind === 'deposit' ? 'Masuk ke bank'
+      : cashKind === 'withdrawal' ? 'Masuk ke akun tunai' : 'Ke akun';
+    hint.hidden = !cashTransfer;
+    const missing = Boolean(cashTransfer) && (!sources.length || !destinations.length);
     hint.innerHTML = missing
       ? 'Tambahkan akun bank dan akun bertipe tunai yang aktif di menu Akun &amp; Bank terlebih dahulu.'
+      : cashKind === 'deposit' ? 'Saldo tunai berkurang dan saldo bank bertambah sesuai nominal. Total uang tetap sama.'
       : 'Saldo bank berkurang dan saldo tunai bertambah sesuai nominal. Total uang tetap sama.';
     save.disabled = missing;
   };
@@ -163,8 +167,8 @@ export function wireCatOptions(body: HTMLElement): void {
   };
   kindSel.addEventListener('change', () => {
     showEditor(false);
-    controls.hidden = kindSel.value === 'transfer' || kindSel.value === 'withdrawal';
-    catSel.disabled = kindSel.value === 'withdrawal';
+    catSel.disabled = Boolean(cashTransferKind(kindSel.value));
+    controls.hidden = kindSel.value === 'transfer' || catSel.disabled;
     refill('');
   });
   addBtn.onclick = () => showEditor(true);
@@ -274,7 +278,8 @@ const KIND_LABEL: Record<string, string> = {
   expense: 'Pengeluaran',
   income: 'Pemasukan (Top Up)',
   transfer: 'Transfer',
-  withdrawal: 'Tarik Tunai',
+  withdrawal: cashTransfers.withdrawal.category,
+  deposit: cashTransfers.deposit.category,
   investment_withdrawal: 'Pencairan Investasi',
 };
 
@@ -308,7 +313,8 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
   const accName = (id: number | null | undefined): string => (id == null ? '' : accounts.find((a) => a.id === id)?.name ?? '');
 
   const cats = catOptions(kind, [], init?.category ?? '');
-  const fixedCategory = kind === 'withdrawal' || kind === 'investment_withdrawal';
+  const cashKind = cashTransferKind(kind);
+  const fixedCategory = Boolean(cashKind) || kind === 'investment_withdrawal';
 
   const fields: string[] = [];
   if (init?.lockKind) {
@@ -322,7 +328,8 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
         <option value="expense" ${kind === 'expense' ? 'selected' : ''}>Pengeluaran</option>
         <option value="income" ${kind === 'income' ? 'selected' : ''}>Pemasukan (Top Up)</option>
         <option value="transfer" ${kind === 'transfer' ? 'selected' : ''}>Transfer</option>
-        <option value="withdrawal" ${kind === 'withdrawal' ? 'selected' : ''}>Tarik Tunai</option>
+        <option value="withdrawal" ${kind === 'withdrawal' ? 'selected' : ''}>${cashTransfers.withdrawal.category}</option>
+        <option value="deposit" ${kind === 'deposit' ? 'selected' : ''}>${cashTransfers.deposit.category}</option>
       </select>`,
     );
   }
@@ -335,7 +342,7 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
     fields.push(
       `<label for="f-acc">Dari akun</label><div class="muted" style="margin-top:-6px">${escHtml(accName(init.account_id)) || '—'} — tidak bisa diubah</div><input type="hidden" id="f-acc" value="${escAttr(init.account_id ?? '')}" />`,
     );
-    if (kind === 'transfer' || kind === 'withdrawal') {
+    if (kind === 'transfer' || cashKind) {
       fields.push(
         `<div class="muted" style="margin-top:2px">Ke akun: ${escHtml(accName(init.to_account_id)) || '—'} — tidak bisa diubah</div><input type="hidden" id="f-to" value="${escAttr(init.to_account_id ?? '')}" />`,
       );

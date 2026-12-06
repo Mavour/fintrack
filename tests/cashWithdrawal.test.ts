@@ -8,13 +8,14 @@ import { getDashboard } from '../src/server/services/dashboardService.js';
 import { registerTransactionRoutes } from '../src/server/routes/transactions.js';
 import { txForm, wireTxAccounts, type TxAccountRef } from '../src/web/components/modal.js';
 
-describe('cash withdrawal', () => {
+describe('cash withdrawal and deposit', () => {
   let db: Database.Database;
   let app: ReturnType<typeof Fastify>;
   let bank: number;
   let cash: number;
   const balances = () => db.prepare('SELECT balance_idr FROM accounts ORDER BY id').all();
   const withdrawal = () => ({ kind: 'withdrawal' as const, amount_idr: 200_000, account_id: bank, to_account_id: cash, category: 'Ignored', note: '' });
+  const deposit = () => ({ kind: 'deposit' as const, amount_idr: 20_000, account_id: cash, to_account_id: bank });
   beforeEach(() => {
     db = new Database(':memory:');
     db.exec(fs.readFileSync('src/server/db/schema.sql', 'utf8'));
@@ -45,6 +46,30 @@ describe('cash withdrawal', () => {
     expect(getTransaction(db, tx.id)).toBeUndefined();
   });
 
+  it('moves cash into the bank as a transfer and keeps the deposit category on edit', async () => {
+    const response = await app.inject({ method: 'POST', url: '/api/transactions', payload: deposit() });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toMatchObject({ kind: 'transfer', category: 'Setor Tunai', account_id: cash, to_account_id: bank });
+    expect(balances()).toEqual([{ balance_idr: 1_020_000 }, { balance_idr: 30_000 }]);
+    const summary = getDashboard(db);
+    expect(summary).toMatchObject({ total_cash_idr: 1_050_000, income_this_month_idr: 0, expense_this_month_idr: 0 });
+    const id = response.json().id;
+    expect(updateTransaction(db, id, { amount_idr: 25_000, category: 'Pindah Dana' }).category).toBe('Setor Tunai');
+    expect(balances()).toEqual([{ balance_idr: 1_025_000 }, { balance_idr: 25_000 }]);
+    deleteTransaction(db, id);
+    expect(balances()).toEqual([{ balance_idr: 1_000_000 }, { balance_idr: 50_000 }]);
+  });
+
+  it.each(['wrong direction', 'inactive bank', 'insufficient cash'] as const)('rejects deposits with %s without changing either account', async (scenario) => {
+    if (scenario === 'inactive bank') db.prepare('UPDATE accounts SET is_active = 0 WHERE id = ?').run(bank);
+    const input = scenario === 'wrong direction' ? { ...deposit(), account_id: bank, to_account_id: cash }
+      : scenario === 'insufficient cash' ? { ...deposit(), amount_idr: 60_000 } : deposit();
+    const before = balances();
+    expect((await app.inject({ method: 'POST', url: '/api/transactions', payload: input })).statusCode).toBe(400);
+    expect(balances()).toEqual(before);
+    expect(db.prepare('SELECT COUNT(*) FROM transactions').pluck().get()).toBe(0);
+  });
+
   it.each(['wrong source', 'wrong destination', 'inactive source', 'inactive destination', 'insufficient balance', 'missing destination'] as const)('rejects %s without changing either balance', async (scenario) => {
     if (scenario === 'wrong source') db.prepare("UPDATE accounts SET type = 'e_wallet' WHERE id = ?").run(bank);
     if (scenario === 'wrong destination') db.prepare("UPDATE accounts SET type = 'bank' WHERE id = ?").run(cash);
@@ -71,6 +96,14 @@ describe('withdrawal account choices', () => {
     const edit = txForm(accounts, 'withdrawal', { account_id: 1, to_account_id: 2, category: 'Tarik Tunai', lockKind: true, lockAccounts: true });
     expect(edit).toContain('Tarik Tunai — tidak bisa diubah');
     expect(edit).toContain('Ke akun: Tunai');
+    expect(edit).toContain('id="f-cat" disabled');
+  });
+
+  it('offers the deposit option and keeps its category fixed when editing', () => {
+    expect(txForm(accounts)).toContain('<option value="deposit" >Setor Tunai</option>');
+    const edit = txForm(accounts, 'deposit', { account_id: 2, to_account_id: 1, category: 'Setor Tunai', lockKind: true, lockAccounts: true });
+    expect(edit).toContain('Setor Tunai — tidak bisa diubah');
+    expect(edit).toContain('Ke akun: Bank');
     expect(edit).toContain('id="f-cat" disabled');
   });
 

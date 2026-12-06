@@ -7,7 +7,7 @@ function worker() {
   const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
   const caches = {
     match: vi.fn(async (key) => key === '/index.html' ? new Response('<html>offline page</html>') : undefined),
-    keys: vi.fn().mockResolvedValue(['fintrack-shell-v4', 'fintrack-shell-v5', 'another-app']),
+    keys: vi.fn().mockResolvedValue(['fintrack-shell-v4', 'fintrack-shell-v5', 'fintrack-shell-v6', 'another-app']),
     delete: vi.fn().mockResolvedValue(true),
     open: vi.fn().mockResolvedValue({ put: vi.fn().mockResolvedValue(undefined) }),
   };
@@ -52,7 +52,6 @@ describe('service worker update cache', () => {
     let done!: Promise<unknown>;
     w.handlers.activate({ waitUntil: (value: Promise<unknown>) => { done = value; } });
     await done;
-    expect(w.caches.delete).toHaveBeenCalledTimes(1);
-    expect(w.caches.delete).toHaveBeenCalledWith('fintrack-shell-v4');
+    expect(w.caches.delete.mock.calls).toEqual([['fintrack-shell-v4'], ['fintrack-shell-v5']]);
   });
 });

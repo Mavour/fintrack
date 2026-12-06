@@ -1,6 +1,6 @@
 /* FinTrack service worker: app-shell cache + no cache untuk /api sensitif. */
-const SHELL = 'fintrack-shell-v5';
-const SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const SHELL = 'fintrack-shell-v6';
+const SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

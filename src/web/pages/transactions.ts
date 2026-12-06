@@ -3,6 +3,7 @@ import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
 import { readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
+import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal, txForm, wireCatOptions, wireTxAccounts, wireTxNotes, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
@@ -39,7 +40,8 @@ const monthFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', month: '
 const dayFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 const transactionLabels: Record<string, string> = {
-  expense: 'Pengeluaran', income: 'Pemasukan', transfer: 'Transfer', withdrawal: 'Tarik tunai',
+  expense: 'Pengeluaran', income: 'Pemasukan', transfer: 'Transfer',
+  withdrawal: cashTransfers.withdrawal.category, deposit: cashTransfers.deposit.category,
 };
 
 /** Dipanggil dari luar (mis. quick action di main) setelah transaksi dibuat agar cache tidak basi. */
@@ -356,15 +358,16 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
     const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
     try {
       const date = v('#f-date');
+      const kind = v('#f-kind');
       const saved = await postFinance('/api/transactions', {
-        kind: v('#f-kind'),
+        kind,
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
         account_id: Number(v('#f-acc')),
-        ...(['transfer', 'withdrawal'].includes(v('#f-kind')) ? { to_account_id: Number(v('#f-to')) } : {}),
+        ...(kind === 'transfer' || cashTransferKind(kind) ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || 'Lainnya',
         note: v('#f-note'),
         ...(date ? { occurred_at: readOccurredAt(body) } : {}),
-      }, transactionLabels[v('#f-kind')] ?? 'Transaksi') as Tx;
+      }, transactionLabels[kind] ?? 'Transaksi') as Tx;
       close();
       onSaved(saved);
     } catch (e) {
@@ -385,8 +388,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     occurred_at: tx.occurred_at,
     lockKind: true,
   };
-  const kind = tx.investment_symbol ? 'investment_withdrawal'
-    : tx.kind === 'transfer' && tx.category === 'Tarik Tunai' ? 'withdrawal' : tx.kind;
+  const kind = tx.investment_symbol ? 'investment_withdrawal' : cashTransferKind(tx.kind, tx.category) ?? tx.kind;
   const { close, el: body } = openModal(`Ubah Transaksi`, txForm(accounts, kind, init));
   wireCatOptions(body);
   wireTxAccounts(body, accounts);

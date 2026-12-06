@@ -18,7 +18,7 @@ const html = fs.readFileSync('dist/public/index.html', 'utf8');
 const entry = html.match(/\/assets\/index-[^"']+\.js/)?.[0];
 assert.ok(entry, 'production index must have a hashed entry script');
 const bundle = fs.readFileSync(`dist/public${entry}`, 'utf8');
-const oldWorker = fs.readFileSync('dist/public/sw.js', 'utf8').replace('fintrack-shell-v5', 'fintrack-shell-browser-previous');
+const oldWorker = fs.readFileSync('dist/public/sw.js', 'utf8').replace(/fintrack-shell-v\d+/, 'fintrack-shell-browser-previous');
 const oldEntry = '/assets/index-previous-release.js';
 const { app, db } = await buildApp();
 let browser;
