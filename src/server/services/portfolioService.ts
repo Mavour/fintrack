@@ -5,6 +5,7 @@ import { getCachedUsdIdr } from '../providers/fxRate.js';
 import { readCachedIcons } from '../providers/tokenMeta.js';
 import { Decimal } from 'decimal.js';
 import { getLiveQuote, liveAssetId } from './liveCrypto.js';
+import { isKnownWalletSpam } from './walletSpam.js';
 
 export const AssetTypeSchema = z.enum(['crypto', 'saham', 'reksadana']);
 export type AssetType = z.infer<typeof AssetTypeSchema>;
@@ -490,10 +491,12 @@ export function getWalletIndex(db: Database.Database): WalletIndex {
        WHERE wp.kind IN ('token','staking')`,
     ).all() as Array<{ sym: string; chain_id: string; meta: string; label: string }>;
     for (const r of rows) {
+      const meta = metaJson(r.meta);
+      if (isKnownWalletSpam(r.chain_id, meta.token_id)) continue;
       if (!bySymbol.has(r.sym)) bySymbol.set(r.sym, { chains: new Set(), labels: new Set() });
       bySymbol.get(r.sym)!.chains.add(r.chain_id);
       bySymbol.get(r.sym)!.labels.add(r.label || 'Wallet');
-      const mint = metaJson(r.meta).mint;
+      const mint = meta.mint;
       if (typeof mint === 'string' && mint) {
         if (!byMint.has(mint)) byMint.set(mint, { chains: new Set(), labels: new Set() });
         byMint.get(mint)!.chains.add(r.chain_id);
@@ -541,7 +544,9 @@ export function getWalletTokens(
        WHERE wp.kind IN ('token','staking')`,
     ).all() as Array<{ sym: string; name: string; amount: string; value_usd: number | null; chain_id: string; meta: string; label: string; address: string }>;
     for (const r of rows) {
-      const contract = metaJson(r.meta).token_id;
+      const meta = metaJson(r.meta);
+      const contract = meta.token_id;
+      if (isKnownWalletSpam(r.chain_id, contract)) continue;
       // Robinhood has many unrelated airdrops impersonating USDG. Never mix
       // their quantities/cost basis with the real contract merely by ticker.
       const key = r.chain_id === 'robinhood' && typeof contract === 'string' && /^0x[\da-f]{40}$/i.test(contract)
@@ -555,7 +560,7 @@ export function getWalletTokens(
       } catch {
         // Qty rusak dilewati, nilai tetap dijumlah bila ada.
       }
-      const live = getLiveQuote(liveAssetId(r.chain_id, metaJson(r.meta)));
+      const live = getLiveQuote(liveAssetId(r.chain_id, meta));
       let rowValue = r.value_usd;
       if (live) {
         try { rowValue = parseQty(r.amount).times(live.price).toNumber(); g.streamed++; }

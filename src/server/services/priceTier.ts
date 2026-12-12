@@ -4,6 +4,7 @@ import { Decimal } from 'decimal.js';
 import { providerFetch, throwForStatus } from '../providers/walletTypes.js';
 import { logger } from '../logger.js';
 import { NATIVE_WRAPPED } from '../providers/evmExplorer.js';
+import { isKnownWalletSpam } from './walletSpam.js';
 
 /**
  * Tingkat HARGA: perbarui harga token yang sudah dikenal lalu hitung ulang
@@ -42,6 +43,8 @@ const DEX_CHAINS: Record<string, string> = {
   polygon: 'polygon',
 };
 
+const ELYSIUM_MIN_POOL_LIQUIDITY_USD = 1_000;
+
 const JupPriceRes = z.record(z.object({ usdPrice: z.number().optional() }).passthrough());
 const CgPriceRes = z.record(z.object({ usd: z.number().optional() }).passthrough());
 
@@ -62,6 +65,9 @@ export async function fetchDexPrices(chain: string, contracts: string[]): Promis
   const wanted = new Set(contracts.map((c) => c.toLowerCase()));
   for (const p of pairs.filter((p) => p.chainId === DEX_CHAINS[chain])
     .sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))) {
+    const liquidityUsd = p.liquidity?.usd ?? 0;
+    if (chain === 'elysium' && (!Number.isFinite(liquidityUsd) || liquidityUsd < ELYSIUM_MIN_POOL_LIQUIDITY_USD))
+      continue;
     const base = p.baseToken?.address?.toLowerCase();
     const quote = p.quoteToken?.address?.toLowerCase();
     const usd = Number(p.priceUsd);
@@ -89,6 +95,7 @@ export async function refreshWalletPrices(db: Database.Database): Promise<PriceT
 
   const mintToIds = new Map<string, number[]>();
   const contractToIds = new Map<string, { ids: number[]; chain: string }>();
+  const prices = new Map<number, number | null>();
   for (const r of rows) {
     let meta: Record<string, unknown> = {};
     try {
@@ -97,18 +104,18 @@ export async function refreshWalletPrices(db: Database.Database): Promise<PriceT
       continue;
     }
     const mint = typeof meta.mint === 'string' ? meta.mint : null;
-    const tokenId = typeof meta.token_id === 'string' ? meta.token_id : null;
-    if (r.chain_id === 'solana' && mint) {
+    const tokenId = typeof meta.token_id === 'string' ? meta.token_id.toLowerCase() : null;
+    if (isKnownWalletSpam(r.chain_id, tokenId)) {
+      prices.set(r.id, null);
+    } else if (r.chain_id === 'solana' && mint) {
       if (!mintToIds.has(mint)) mintToIds.set(mint, []);
       mintToIds.get(mint)!.push(r.id);
     } else if (tokenId && tokenId.startsWith('0x') && (CG_PLATFORMS[r.chain_id] || DEX_CHAINS[r.chain_id])) {
-      const key = `${r.chain_id}:${tokenId.toLowerCase()}`;
+      const key = `${r.chain_id}:${tokenId}`;
       if (!contractToIds.has(key)) contractToIds.set(key, { ids: [], chain: r.chain_id });
       contractToIds.get(key)!.ids.push(r.id);
     }
   }
-
-  const prices = new Map<number, number>();
 
   // Native assets have no ERC-20 contract. Price by the explicit
   // canonical asset id, never by a ticker that another token can impersonate.
@@ -227,9 +234,13 @@ export async function refreshWalletPrices(db: Database.Database): Promise<PriceT
       try {
         const contracts = [...new Set(batch.map((x) => x.contract))];
         const quoted = await fetchDexPrices(chain, contracts);
-        for (const item of batch)
-          if (quoted.has(item.contract.toLowerCase()))
-            for (const id of item.ids) prices.set(id, quoted.get(item.contract.toLowerCase())!);
+        for (const item of batch) {
+          const price = quoted.get(item.contract);
+          // Clear stale Elysium prices after a successful lookup without an eligible pool.
+          // A failed lookup leaves the previous valuation in place.
+          if (price !== undefined || chain === 'elysium')
+            for (const id of item.ids) prices.set(id, price ?? null);
+        }
       } catch (e) {
         logger.warn({ chain, err: (e as Error).message }, 'dexscreener fallback gagal, harga lama dipertahankan');
       }
@@ -239,22 +250,27 @@ export async function refreshWalletPrices(db: Database.Database): Promise<PriceT
 
   if (prices.size === 0) return { updated: 0, mintsPriced: 0, contractsPriced: 0 };
   // Idempoten: hanya UPDATE bila harga benar-benar berubah (hemat WAL + cegah SSE sia-sia).
-  const oldPrices = new Map<number, number | null>();
+  const oldPrices = new Map<number, { price_usd: number | null; value_usd: number | null }>();
   try {
     const ids = [...prices.keys()];
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
-      const found = db.prepare(`SELECT id, price_usd FROM wallet_positions WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Array<{ id: number; price_usd: number | null }>;
-      for (const f of found) oldPrices.set(f.id, f.price_usd);
+      const found = db.prepare(`SELECT id, price_usd, value_usd FROM wallet_positions WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Array<{ id: number; price_usd: number | null; value_usd: number | null }>;
+      for (const f of found) oldPrices.set(f.id, f);
     }
   } catch {
     // Bila baca gagal, lanjutkan tulis (fallback aman).
   }
-  const changed = new Map<number, number>();
+  const changed = new Map<number, number | null>();
   for (const [id, p] of prices) {
     const old = oldPrices.get(id);
-    if (old !== undefined && old !== null && Math.abs(old - p) < 1e-12) continue;
-    if (old === null && p === 0) continue;
+    if (p === null) {
+      if (old?.price_usd === null && old.value_usd === null) continue;
+    } else {
+      const oldPrice = old?.price_usd;
+      if (oldPrice != null && Math.abs(oldPrice - p) < 1e-12) continue;
+      if (oldPrice === null && p === 0) continue;
+    }
     changed.set(id, p);
   }
   if (changed.size === 0) return { updated: 0, mintsPriced: allMints.length, contractsPriced: contractToIds.size };
@@ -265,7 +281,7 @@ export async function refreshWalletPrices(db: Database.Database): Promise<PriceT
       let value: number | null = null;
       try {
         const row = amtSel.get(id) as { amount: string } | undefined;
-        value = row ? new Decimal(row.amount).times(p).toNumber() : null;
+        value = row && p !== null ? new Decimal(row.amount).times(p).toNumber() : null;
       } catch {
         value = null;
       }
