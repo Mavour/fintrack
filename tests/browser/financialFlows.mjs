@@ -151,6 +151,8 @@ try {
   assert.equal(expense.occurred_at, `${todayWita}T04:34:00.000Z`);
 
   await openTx('income', 'Gaji QA', '150000', '1');
+  const otherDay = `${todayWita.slice(0, 7)}-${todayWita.endsWith('-01') ? '02' : '01'}`;
+  await dialog.locator('#f-date').fill(`${otherDay}T12:34`);
   await save();
   assert.equal(balance(1), 1147655);
 
@@ -190,8 +192,31 @@ try {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   const day = page.locator(`[data-day="${todayWita}"]`);
-  await day.click();
   const dayDetail = page.locator('#tx-day-detail');
+  const incomeTotal = page.getByRole('button', { name: 'Pemasukan', exact: true });
+  const expenseTotal = page.getByRole('button', { name: 'Pengeluaran', exact: true });
+  const dailyGroups = dayDetail.locator('[data-cashflow-day]');
+  await incomeTotal.click();
+  await dayDetail.getByRole('heading', { name: 'Pemasukan per hari' }).waitFor();
+  assert.equal(await incomeTotal.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.tx-calendar').count(), 0);
+  assert.deepEqual(await dailyGroups.evaluateAll((groups) => groups.map((group) => group.dataset.cashflowDay)),
+    [todayWita, otherDay].sort().reverse());
+  await dailyGroups.locator(`[data-edit-id="${tx('Gaji QA').id}"]`).waitFor();
+  assert.equal(await dailyGroups.locator(`[data-edit-id="${expense.id}"]`).count(), 0);
+  assert.equal(await dailyGroups.getByText('Transfer QA', { exact: true }).count(), 0);
+  await expenseTotal.click();
+  await dayDetail.getByRole('heading', { name: 'Pengeluaran per hari' }).waitFor();
+  assert.equal(await dailyGroups.count(), 1);
+  await dailyGroups.locator(`[data-edit-id="${expense.id}"]`).waitFor();
+  await page.locator('#t-search').fill('QQ tidak ada');
+  await dayDetail.getByText('Tidak ada pengeluaran yang cocok di bulan ini.').waitFor();
+  await page.locator('#t-search').clear();
+  await dayDetail.getByRole('button', { name: 'Kembali ke kalender' }).click();
+  await day.waitFor();
+  assert.equal(await expenseTotal.getAttribute('aria-pressed'), 'false');
+  assert.equal(await expenseTotal.evaluate((button) => button === document.activeElement), true);
+  await day.click();
   await dayDetail.locator('[data-sort="amount"]').click();
   assert.equal(await dayDetail.locator('th[aria-sort="descending"] [data-sort="amount"]').count(), 1);
   await dayDetail.locator('[data-sort="date"]').click();

@@ -25,6 +25,7 @@ function transactionNote(tx: Tx): string {
 }
 
 type AccountRef = TxAccountRef;
+type CashflowKind = 'income' | 'expense';
 
 let sortKey: 'date' | 'amount' = 'date';
 let sortDir: 1 | -1 = -1;
@@ -33,6 +34,7 @@ let fMonth = '';
 let fCat = '';
 let fAcc = '';
 let selectedDay = '';
+let cashflowView: CashflowKind | null = null;
 let monthCache: { month: string; rows: Promise<Tx[]> } | null = null;
 const PAGE = 200;
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -79,12 +81,18 @@ function adjacentMonth(month: string, direction: number): string {
   return date.toISOString().slice(0, 7);
 }
 
+function cashflowKind(tx: Tx): CashflowKind | undefined {
+  if (tx.kind === 'expense') return 'expense';
+  if (tx.kind === 'income' && !tx.investment_symbol) return 'income';
+}
+
 function cashflow(rows: Tx[]): { income: number; expense: number } {
   let income = 0;
   let expense = 0;
   for (const row of rows) {
-    if (row.kind === 'expense') expense += row.amount_idr;
-    if (row.kind === 'income' && !row.investment_symbol) income += row.amount_idr;
+    const kind = cashflowKind(row);
+    if (kind === 'expense') expense += row.amount_idr;
+    if (kind === 'income') income += row.amount_idr;
   }
   return { income, expense };
 }
@@ -100,11 +108,15 @@ function transactionAmount(tx: Tx): string {
   return sign + showAmount(tx.amount_idr);
 }
 
-function totals(rows: Tx[]): string {
+function totals(rows: Tx[], interactive = false): string {
   const { income, expense } = cashflow(rows);
+  const label = (kind: CashflowKind) => interactive
+    ? `<button type="button" class="tx-total-button" data-cashflow="${kind}" aria-controls="tx-day-detail"
+        aria-pressed="${cashflowView === kind}">${transactionLabels[kind]}</button>`
+    : transactionLabels[kind];
   return `<dl class="tx-totals">
-    <div><dt>Pemasukan</dt><dd class="pos">${showAmount(income)}</dd></div>
-    <div><dt>Pengeluaran</dt><dd class="neg">${showAmount(expense)}</dd></div>
+    <div><dt>${label('income')}</dt><dd class="pos">${showAmount(income)}</dd></div>
+    <div><dt>${label('expense')}</dt><dd class="neg">${showAmount(expense)}</dd></div>
     <div><dt>Selisih</dt><dd class="${flowClass(income - expense)}">${showAmount(income - expense)}</dd></div>
   </dl>`;
 }
@@ -219,28 +231,52 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
   fAcc = accountFilter.value;
 
   const groups = new Map<string, Tx[]>();
-  const updateDetail = (focus = false) => {
-    const dayRows = groups.get(selectedDay);
-    detail.hidden = !dayRows;
-    detail.innerHTML = '';
-    for (const button of content.querySelectorAll<HTMLButtonElement>('button[data-day]')) {
-      button.setAttribute('aria-expanded', String(button.dataset.day === selectedDay));
-    }
-    if (!dayRows) return;
-    const sorted = dayRows.slice().sort((a, b) => {
+  const renderRows = (rows: Tx[]) => {
+    const sorted = rows.slice().sort((a, b) => {
       const delta = sortKey === 'amount' ? a.amount_idr - b.amount_idr
         : parseTimestamp(a.occurred_at).getTime() - parseTimestamp(b.occurred_at).getTime();
       return (delta || a.id - b.id) * sortDir;
     });
-    detail.innerHTML = `<div class="between"><div>
-      <h2 id="tx-day-heading" tabindex="-1">${dayFormat.format(calendarDate(selectedDay))}</h2>
-      <div class="muted">${dayRows.length} transaksi</div>
-    </div><button class="btn-ghost" data-close-day>Tutup</button></div>
-    ${totals(dayRows)}
-    ${isDesktop() ? `<div class="tbl-wrap">${txTable(sorted, accName)}</div>` : txCards(sorted, accName)}`;
+    return isDesktop() ? `<div class="tbl-wrap">${txTable(sorted, accName)}</div>` : txCards(sorted, accName);
+  };
+  const updateDetail = (focus = false) => {
+    const dayRows = groups.get(selectedDay);
+    detail.hidden = !cashflowView && !dayRows;
+    detail.innerHTML = '';
+    if (cashflowView) {
+      const kind = cashflowView;
+      const days = [...groups.keys()].sort().reverse().map((day) => {
+        const rows = groups.get(day)!.filter((tx) => cashflowKind(tx) === kind);
+        if (!rows.length) return '';
+        const subtotal = rows.reduce((sum, tx) => sum + tx.amount_idr, 0);
+        return `<section class="tx-cashflow-day" data-cashflow-day="${day}">
+          <div class="between wrap">
+            <h3>${dayFormat.format(calendarDate(day))}</h3>
+            <strong class="${kind === 'income' ? 'pos' : 'neg'}">${showAmount(subtotal)}</strong>
+          </div>
+          ${renderRows(rows)}
+        </section>`;
+      }).join('');
+      detail.innerHTML = `<div class="between wrap">
+        <h2 id="tx-day-heading" tabindex="-1">${transactionLabels[kind]} per hari</h2>
+        <button type="button" class="btn-ghost" data-close-cashflow>Kembali ke kalender</button>
+      </div>
+      ${days || `<p class="tx-calendar-empty muted" role="status">Tidak ada ${transactionLabels[kind].toLowerCase()} yang cocok di bulan ini.</p>`}`;
+    } else {
+      for (const button of content.querySelectorAll<HTMLButtonElement>('button[data-day]')) {
+        button.setAttribute('aria-expanded', String(button.dataset.day === selectedDay));
+      }
+      if (!dayRows) return;
+      detail.innerHTML = `<div class="between"><div>
+        <h2 id="tx-day-heading" tabindex="-1">${dayFormat.format(calendarDate(selectedDay))}</h2>
+        <div class="muted">${dayRows.length} transaksi</div>
+      </div><button class="btn-ghost" data-close-day>Tutup</button></div>
+      ${totals(dayRows)}
+      ${renderRows(dayRows)}`;
+    }
     if (focus) detail.querySelector<HTMLElement>('#tx-day-heading')!.focus();
   };
-  const updateCalendar = () => {
+  const updateView = () => {
     groups.clear();
     const query = fSearch.trim().toLowerCase();
     const filtered = txs.filter((tx) => {
@@ -253,15 +289,36 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
       return true;
     });
     if (!groups.has(selectedDay)) selectedDay = '';
-    content.innerHTML = totals(filtered) + calendar(month, groups)
+    const calendarView = cashflowView ? '' : calendar(month, groups)
       + (filtered.length ? '' : '<p class="tx-calendar-empty muted" role="status">Tidak ada transaksi yang cocok di bulan ini.</p>');
+    content.innerHTML = totals(filtered, true) + calendarView;
     updateDetail();
   };
-  search.oninput = () => { fSearch = search.value; updateCalendar(); };
-  categories.onchange = () => { fCat = categories.value; updateCalendar(); };
-  accountFilter.onchange = () => { fAcc = accountFilter.value; updateCalendar(); };
+  const closeCashflow = () => {
+    const kind = cashflowView;
+    cashflowView = null;
+    selectedDay = '';
+    updateView();
+    content.querySelector<HTMLButtonElement>(`[data-cashflow="${kind}"]`)?.focus();
+  };
+  search.oninput = () => { fSearch = search.value; updateView(); };
+  categories.onchange = () => { fCat = categories.value; updateView(); };
+  accountFilter.onchange = () => { fAcc = accountFilter.value; updateView(); };
   content.onclick = (e) => {
-    const day = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-day]')?.dataset.day;
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+    const kind = button?.dataset.cashflow;
+    if (kind === 'income' || kind === 'expense') {
+      if (cashflowView === kind) {
+        closeCashflow();
+      } else {
+        cashflowView = kind;
+        selectedDay = '';
+        updateView();
+        detail.querySelector<HTMLElement>('#tx-day-heading')!.focus();
+      }
+      return;
+    }
+    const day = button?.dataset.day;
     if (!day) return;
     selectedDay = selectedDay === day ? '' : day;
     updateDetail(!!selectedDay);
@@ -269,7 +326,10 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
   detail.onclick = async (e) => {
     const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!button) return;
-    if (button.hasAttribute('data-close-day')) {
+    const cashflowDay = button.closest<HTMLElement>('[data-cashflow-day]')?.dataset.cashflowDay;
+    if (button.hasAttribute('data-close-cashflow')) {
+      closeCashflow();
+    } else if (button.hasAttribute('data-close-day')) {
       const dayButton = content.querySelector<HTMLButtonElement>(`[data-day="${selectedDay}"]`);
       selectedDay = '';
       updateDetail();
@@ -279,9 +339,10 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
       sortDir = sortKey === key && sortDir === -1 ? 1 : -1;
       sortKey = key;
       updateDetail();
-      detail.querySelector<HTMLButtonElement>(`[data-sort="${key}"]`)?.focus();
+      const group = cashflowDay ? detail.querySelector(`[data-cashflow-day="${cashflowDay}"]`) : detail;
+      group?.querySelector<HTMLButtonElement>(`[data-sort="${key}"]`)?.focus();
     } else if (button.dataset.editId) {
-      const tx = groups.get(selectedDay)?.find((row) => row.id === Number(button.dataset.editId));
+      const tx = groups.get(cashflowDay ?? selectedDay)?.find((row) => row.id === Number(button.dataset.editId));
       if (tx) openEdit(el, tx, accounts);
     } else if (button.dataset.del && !button.disabled && confirm('Hapus transaksi ini? Saldo akan disesuaikan kembali.')) {
       button.disabled = true;
@@ -297,7 +358,7 @@ export async function renderTransactions(el: HTMLElement): Promise<void> {
       }
     }
   };
-  updateCalendar();
+  updateView();
 
   const kind = new URLSearchParams(location.hash.split('?')[1] ?? '').get('baru');
   if (kind) {
