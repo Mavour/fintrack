@@ -32,7 +32,7 @@ try {
     INSERT INTO fx_cache (pair, rate) VALUES ('USDIDR', 16000);`);
   const now = Date.now();
   const positions = [{ pool_address: 'fixture-pool', position_address: 'fixture-position', lower_bin: -10,
-    upper_bin: 10, active_bin: 11, in_range: false, token_x_mint: 'fixture-x', token_y_mint: 'fixture-y', fee_x: '0.12345', fee_y: '0' }];
+    upper_bin: 10, active_bin: 11, in_range: false, token_x_mint: 'fixture-x', token_y_mint: 'fixture-y', fee_x: '0.12345', fee_y: '1234567890123.987654321' }];
   db.prepare('INSERT INTO meteora_dlmm_snapshots (wallet_id, wallet_address, attempted_at, synced_at, positions_json) VALUES (1, ?, ?, ?, ?)')
     .run('fixture', now, now, JSON.stringify(positions));
 
@@ -102,6 +102,48 @@ try {
   const monitor = page.getByRole('region', { name: 'Pemantauan Meteora DLMM' });
   await monitor.getByText('Di luar rentang').waitFor();
   assert.match(await monitor.innerText(), /TEST\/USDC.*-10 hingga 10.*11.*0\.12345/s);
+  const lpSummary = page.locator('#panel-lp > .lp-section');
+  const desktop = page.viewportSize();
+  const summaryBox = await lpSummary.boundingBox();
+  const monitorBox = await monitor.boundingBox();
+  assert.ok(monitorBox.y - (summaryBox.y + summaryBox.height) >= 12, 'LP and DLMM panels need a visible gap');
+  const chipStyles = () => page.locator('#panel-lp').evaluate((panel) => {
+    const read = (selector) => {
+      const { color, backgroundColor, borderRadius } = getComputedStyle(panel.querySelector(selector));
+      return { color, backgroundColor, borderRadius };
+    };
+    return ['.type-chip', '.chain-badge', '.wallet-chip', '.dlmm-monitor .wallet-chip',
+      '.dlmm-monitor .range-chip.in', '.dlmm-monitor .range-chip.out'].map(read);
+  });
+  const lightChips = await chipStyles();
+  const theme = page.getByRole('switch', { name: 'Mode gelap/terang' });
+  await theme.click();
+  const darkChips = await chipStyles();
+  await theme.click();
+  assert.notDeepEqual(lightChips, darkChips);
+  for (const [protocol, chain, wallet, monitorWallet, ready, outside] of [lightChips, darkChips]) {
+    assert.deepEqual([chain, wallet, monitorWallet], [protocol, protocol, protocol]);
+    assert.equal(ready.borderRadius, protocol.borderRadius);
+    assert.equal(outside.borderRadius, protocol.borderRadius);
+    assert.notEqual(ready.color, outside.color);
+  }
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await monitor.getByText('Di luar rentang').waitFor();
+    const layout = await monitor.evaluate((panel) => {
+      const [range, active, fees] = [...panel.querySelector('.dlmm-stats').children];
+      const [firstFee, secondFee] = [...fees.querySelectorAll('dd > span')];
+      return {
+        binsTogether: Math.abs(range.offsetTop - active.offsetTop) < 1,
+        feesBelow: fees.offsetTop > active.offsetTop && Math.abs(fees.offsetWidth - range.parentElement.offsetWidth) <= 1,
+        feesStacked: secondFee.offsetTop > firstFee.offsetTop,
+        overflowing: [panel, ...panel.querySelectorAll('.dlmm-wallet-meta, .dlmm-position, .dlmm-stats > div')]
+          .some((element) => element.scrollWidth > element.clientWidth),
+      };
+    });
+    assert.deepEqual(layout, { binsTogether: true, feesBelow: true, feesStacked: true, overflowing: false }, `DLMM at ${width}px`);
+  }
+  await page.setViewportSize(desktop);
   await page.locator('#btn-privat').click();
   await monitor.getByText('•••', { exact: true }).waitFor();
   assert.doesNotMatch(await monitor.innerText(), /0\.12345/);

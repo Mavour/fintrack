@@ -12,7 +12,7 @@ import { donut } from '../components/donut.js';
 import { occurredAtField, openModal, readOccurredAt, type TxAccountRef } from '../components/modal.js';
 import { invalidateTxCache } from './transactions.js';
 import { isDesktop, isPrivat } from '../lib/state.js';
-import { chainBadge, walletChip, walletUrl } from '../lib/chains.js';
+import { chainBadge, chainLabel, walletChip, walletUrl } from '../lib/chains.js';
 import type { DlmmWalletSnapshot } from '../../shared/meteoraDlmm.js';
 
 let filter = 'Semua';
@@ -1027,10 +1027,24 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
     <div class="between wrap" style="margin-bottom:8px"><span class="muted">TVL posisi: <strong>${isPrivat() ? '•••' : formatIdr(Math.round(lpSummary.total_position_usd * usdIdr))}</strong>${isPrivat() ? '' : ` (${formatUsd(lpSummary.total_position_usd)})`}</span><span class="muted">Fees belum diklaim: <strong>${isPrivat() ? '•••' : formatIdr(Math.round(lpSummary.total_fees_usd * usdIdr))}</strong>${isPrivat() ? '' : ` (${formatUsd(lpSummary.total_fees_usd)})`}</span></div>`;
     if (rows.length === 0) {
       body = head + '<div class="empty">Tidak ada posisi LP pada filter ini. Token wallet ditampilkan di Daftar Aset di atas.</div>';
-    } else if (isDesktop()) {
-      body = head + `<div class="tbl-wrap"><table class="data fixed"><thead><tr><th>Pool</th><th>Protokol</th><th>Chain</th><th>Wallet</th><th class="sortable" data-lpsort="tvl" style="text-align:right">TVL posisi${arrow('tvl')}</th><th class="sortable" data-lpsort="fees" style="text-align:right">Fees${arrow('fees')}</th><th class="sortable" data-lpsort="pool" style="text-align:right">TVL pool${arrow('pool')}</th></tr></thead><tbody>${rows.map((p) => `<tr><td><strong>${p.pair || p.pool_address.slice(0, 8)}</strong>${p.in_range === null ? '' : p.in_range ? ' <span class="range-chip in">In range</span>' : ' <span class="range-chip out">Out of range</span>'}</td><td><span class="type-chip">${p.protocol}</span></td><td>${chainBadge(p.chain_id)}</td><td>${walletChipFor(p.wallet_id)}</td><td style="text-align:right">${idrBoth(p.position_value_usd)}</td><td style="text-align:right">${idrBoth(p.unclaimed_fees_usd)}</td><td style="text-align:right">${idrBoth(p.pool_tvl_usd)}</td></tr>`).join('')}</tbody></table></div>`;
     } else {
-      body = head + rows.map((p) => `<div class="card asset-card"><div class="row" style="flex-wrap:wrap"><strong>${p.pair || p.pool_address.slice(0, 8)}</strong><span class="type-chip">${p.protocol}</span>${chainBadge(p.chain_id)}${p.in_range === null ? '' : p.in_range ? '<span class="range-chip in">In range</span>' : '<span class="range-chip out">Out of range</span>'}</div><div style="margin-top:4px">${walletChipFor(p.wallet_id)}</div><div class="lp-nums"><div><span class="eyebrow">Fees belum diklaim</span>${idrBoth(p.unclaimed_fees_usd)}</div><div><span class="eyebrow">TVL posisi</span>${idrBoth(p.position_value_usd)}</div><div><span class="eyebrow">TVL pool</span>${idrBoth(p.pool_tvl_usd)}</div></div></div>`).join('');
+      const desktop = isDesktop();
+      const entries = rows.map((p) => {
+        const pool = `<div class="lp-pool-label"><strong>${escHtml(p.pair || p.pool_address.slice(0, 8))}</strong>${lpRangeChip(p.in_range)}</div>`;
+        const protocol = `<span class="type-chip">${escHtml(p.protocol)}</span>`;
+        const chain = `<span class="chain-badge">${escHtml(chainLabel(p.chain_id))}</span>`;
+        const wallet = walletChipFor(p.wallet_id);
+        if (desktop) {
+          return `<tr><td>${pool}</td><td>${protocol}</td><td>${chain}</td><td>${wallet}</td>
+            <td style="text-align:right">${idrBoth(p.position_value_usd)}</td><td style="text-align:right">${idrBoth(p.unclaimed_fees_usd)}</td><td style="text-align:right">${idrBoth(p.pool_tvl_usd)}</td></tr>`;
+        }
+        return `<div class="card asset-card">${pool}<div class="lp-position-meta">${protocol}${chain}${wallet}</div>
+          <div class="lp-nums"><div><span class="eyebrow">Fees belum diklaim</span>${idrBoth(p.unclaimed_fees_usd)}</div>
+          <div><span class="eyebrow">TVL posisi</span>${idrBoth(p.position_value_usd)}</div><div><span class="eyebrow">TVL pool</span>${idrBoth(p.pool_tvl_usd)}</div></div></div>`;
+      }).join('');
+      body = head + (desktop
+        ? `<div class="tbl-wrap"><table class="data fixed"><thead><tr><th>Pool</th><th>Protokol</th><th>Chain</th><th>Wallet</th><th class="sortable" data-lpsort="tvl" style="text-align:right">TVL posisi${arrow('tvl')}</th><th class="sortable" data-lpsort="fees" style="text-align:right">Fees${arrow('fees')}</th><th class="sortable" data-lpsort="pool" style="text-align:right">TVL pool${arrow('pool')}</th></tr></thead><tbody>${entries}</tbody></table></div>`
+        : entries);
     }
   }
 
@@ -1044,25 +1058,32 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
   return { content: `<div class="card lp-section"><div class="section-header"><h2 class="section-heading">Posisi LP</h2><span class="muted">Nilai posisi + fees, dihitung sekali</span></div><div style="margin-top:12px">${body}</div></div>${monitor}`, status, count: lpSummary.count };
 }
 
+function lpRangeChip(inRange: boolean | number | null): string {
+  if (inRange === null) return '';
+  return `<span class="range-chip ${inRange ? 'in' : 'out'}">${inRange ? 'Dalam rentang' : 'Di luar rentang'}</span>`;
+}
+
 function renderDlmmMonitor(snapshots: DlmmWalletSnapshot[], walletChipFor: (id: number) => string): string {
   if (!snapshots.length) return '';
   const labels = { pending: 'Menunggu sinkronisasi', unavailable: 'Data belum tersedia', ready: 'Tersinkron', stale: 'Data tertunda' };
-  return `<section class="card lp-section" aria-labelledby="dlmm-monitor-title">
+  const statusStyles = { pending: '', unavailable: 'out', ready: 'in', stale: 'warn' };
+  return `<section class="card dlmm-monitor" aria-labelledby="dlmm-monitor-title">
     <h2 class="section-heading" id="dlmm-monitor-title">Pemantauan Meteora DLMM</h2>
-    ${snapshots.map((snapshot) => `<div id="dlmm-wallet-${snapshot.wallet_id}" style="margin-top:12px">
-      <div class="row wrap">${walletChipFor(snapshot.wallet_id)}<span class="range-chip ${snapshot.state === 'ready' ? 'in' : 'out'}">${labels[snapshot.state]}</span>
+    ${snapshots.map((snapshot) => `<div id="dlmm-wallet-${snapshot.wallet_id}" class="dlmm-wallet">
+      <div class="dlmm-wallet-meta">${walletChipFor(snapshot.wallet_id)}<span class="range-chip ${statusStyles[snapshot.state]}">${labels[snapshot.state]}</span>
         ${snapshot.synced_at ? `<time class="muted" datetime="${escAttr(snapshot.synced_at)}">${escHtml(fmtTransactionDate(snapshot.synced_at))}</time>` : ''}</div>
       ${snapshot.positions.length ? snapshot.positions.map((position) => {
         const x = `${position.token_x_mint.slice(0, 6)}…`;
         const y = `${position.token_y_mint.slice(0, 6)}…`;
         const tokens = position.pair?.split('/') ?? [];
-        const fees = isPrivat() ? '•••' : `${escHtml(position.fee_x)} <abbr title="${escAttr(position.token_x_mint)}">${escHtml(tokens[0] || x)}</abbr> · ${escHtml(position.fee_y)} <abbr title="${escAttr(position.token_y_mint)}">${escHtml(tokens[1] || y)}</abbr>`;
-        return `<article id="dlmm-${snapshot.wallet_id}-${escAttr(position.position_address)}" class="card asset-card">
-          <div class="row wrap"><strong>${escHtml(position.pair || `${x}/${y}`)}</strong><span class="range-chip ${position.in_range ? 'in' : 'out'}">${position.in_range ? 'Dalam rentang' : 'Di luar rentang'}</span></div>
+        const fees = isPrivat() ? '•••' : `<span>${escHtml(position.fee_x)} <abbr title="${escAttr(position.token_x_mint)}">${escHtml(tokens[0] || x)}</abbr></span>
+          <span>${escHtml(position.fee_y)} <abbr title="${escAttr(position.token_y_mint)}">${escHtml(tokens[1] || y)}</abbr></span>`;
+        return `<article id="dlmm-${snapshot.wallet_id}-${escAttr(position.position_address)}" class="card dlmm-position">
+          <div class="dlmm-position-heading"><h3>${escHtml(position.pair || `${x}/${y}`)}</h3>${lpRangeChip(position.in_range)}</div>
           <a class="text-link" href="https://solscan.io/account/${encodeURIComponent(position.position_address)}" target="_blank" rel="noopener noreferrer" title="${escAttr(position.position_address)}">Posisi ${escHtml(position.position_address.slice(0, 8))}…${escHtml(position.position_address.slice(-6))} ↗</a>
-          <div class="lp-nums"><div><span class="eyebrow">Rentang bin</span><strong>${position.lower_bin} hingga ${position.upper_bin}</strong></div>
-          <div><span class="eyebrow">Bin aktif</span><strong>${position.active_bin}</strong></div>
-          <div><span class="eyebrow">Fees belum diklaim</span><strong>${fees}</strong></div></div></article>`;
+          <dl class="dlmm-stats"><div><dt class="eyebrow">Rentang bin</dt><dd>${position.lower_bin} hingga ${position.upper_bin}</dd></div>
+          <div><dt class="eyebrow">Bin aktif</dt><dd>${position.active_bin}</dd></div>
+          <div class="dlmm-fees"><dt class="eyebrow">Fees belum diklaim</dt><dd>${fees}</dd></div></dl></article>`;
       }).join('') : snapshot.state === 'ready' ? '<p class="muted">Tidak ada posisi DLMM terbuka.</p>' : ''}
     </div>`).join('')}
   </section>`;

@@ -1023,6 +1023,51 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
 .portfolio-tools > details:not([open]) > summary { min-height: 44px; }
 .portfolio-tools > details[open] { grid-column: 1 / -1; }
 [role="tabpanel"][hidden] { display: none !important; }
+#panel-lp {
+  --lp-chip-neutral: #405960;
+  --lp-chip-out: #9f2445;
+  --lp-chip-warn: #854d0e;
+  --lp-chip-warn-bg: var(--amber-soft);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+}
+[data-theme="dark"] #panel-lp {
+  --lp-chip-neutral: #b5c7ca;
+  --lp-chip-out: #fda4af;
+  --lp-chip-warn: #f1cc83;
+  --lp-chip-warn-bg: #3b3020;
+}
+#panel-lp :is(.type-chip, .chain-badge, .wallet-chip, .range-chip) {
+  display: inline-flex; align-items: center; height: auto; min-height: 22px;
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--soft); color: var(--lp-chip-neutral);
+  font-size: 11px; font-weight: 650; line-height: 16px;
+}
+#panel-lp .range-chip.in { background: var(--primary-soft); color: var(--primary-dark); }
+#panel-lp .range-chip.out { background: var(--red-soft); color: var(--lp-chip-out); }
+#panel-lp .range-chip.warn { background: var(--lp-chip-warn-bg); color: var(--lp-chip-warn); }
+#panel-lp a.wallet-chip:hover { box-shadow: none; border-color: var(--primary); color: var(--primary-dark); }
+.lp-pool-label, .lp-position-meta, .dlmm-wallet-meta, .dlmm-position-heading {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+}
+.lp-pool-label, .lp-position-meta { overflow-wrap: anywhere; }
+.lp-position-meta { margin-top: 8px; }
+.lp-position-meta .wallet-chip, .dlmm-wallet-meta .wallet-chip { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.dlmm-wallet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; }
+.dlmm-wallet + .dlmm-wallet { border-top: 1px solid var(--border); padding-top: 14px; }
+.dlmm-wallet > p, .dlmm-wallet > .dlmm-position { margin: 0; }
+.dlmm-position { padding: 14px; border-radius: 12px; box-shadow: none; overflow-wrap: anywhere; }
+.dlmm-position .text-link { display: inline-block; margin-top: 4px; white-space: normal; }
+.dlmm-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
+.dlmm-stats > div { min-width: 0; background: var(--soft); border-radius: var(--radius-sm); padding: 10px; }
+.dlmm-stats dd { margin: 3px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.dlmm-fees dd { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.dlmm-fees dd > span { min-width: 0; }
+@media (max-width: 899px) {
+  .dlmm-wallet-meta time { flex-basis: 100%; font-size: 12px; }
+  .dlmm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dlmm-fees { grid-column: 1 / -1; }
+  .dlmm-fees dd { display: grid; }
+}
 .portfolio-actions, .section-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .portfolio-actions .row { flex-wrap: wrap; }
 .portfolio-actions button { min-height: 40px; font-size: 12px; }
