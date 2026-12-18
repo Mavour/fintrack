@@ -12,7 +12,9 @@ import {
   setCostBasis,
   deleteCostBasis,
 } from '../services/portfolioService.js';
-import { createInvestmentWithdrawal, InvestmentWithdrawalSchema } from '../services/transactionService.js';
+import { MUTUAL_FUNDS } from '../providers/mutualFunds.js';
+import { listAssets } from '../services/portfolioService.js';
+import { PurchaseSchema, purchaseInvestment, createInvestmentWithdrawal, InvestmentWithdrawalSchema } from '../services/transactionService.js';
 
 export function registerPortfolioRoutes(app: FastifyInstance, db: Database.Database): void {
   // Aset manual tetap tersedia saat harga belum ada. Duplikat wallet
@@ -43,6 +45,17 @@ export function registerPortfolioRoutes(app: FastifyInstance, db: Database.Datab
       return reply.code(400).send({ error: parsed.error.issues[0].message });
     }
     return reply.code(201).send(upsertAsset(db, parsed.data));
+  });
+
+  app.get('/api/portfolio/purchase-options', async () => [
+    ...MUTUAL_FUNDS.map(({ name, symbol }) => ({ type: 'reksadana', name, symbol })),
+    ...listAssets(db).filter(a => !a.superseded_by_wallet).map(({ type, name, symbol }) => ({ type, name, symbol })),
+    ...[['BTC', 'Bitcoin'], ['ETH', 'Ethereum'], ['SOL', 'Solana']].map(([symbol, name]) => ({ type: 'crypto', symbol, name })),
+  ]);
+  app.post('/api/portfolio/purchases', async (req, reply) => {
+    const input = PurchaseSchema.safeParse(req.body);
+    if (!input.success) return reply.code(400).send({ error: input.error.issues[0].message });
+    return reply.code(201).send(saveFinanceRequest(db, req.headers['idempotency-key'], 'purchase', input.data, () => purchaseInvestment(db, input.data)));
   });
 
   app.post('/api/portfolio/withdrawals', async (req, reply) => {

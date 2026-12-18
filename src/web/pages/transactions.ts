@@ -1,7 +1,7 @@
 import { api } from '../lib/api.js';
 import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
-import { readNumber } from '../lib/numericInput.js';
+import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
 import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
 import { escAttr, escHtml } from '../lib/escape.js';
@@ -82,7 +82,7 @@ function adjacentMonth(month: string, direction: number): string {
 }
 
 function cashflowKind(tx: Tx): CashflowKind | undefined {
-  if (tx.kind === 'expense') return 'expense';
+  if (tx.kind === 'expense' && !tx.investment_symbol) return 'expense';
   if (tx.kind === 'income' && !tx.investment_symbol) return 'income';
 }
 
@@ -104,7 +104,7 @@ function flowClass(net: number): string {
 const showAmount = (amount: number): string => isPrivat() ? '••••••' : formatIdr(amount);
 
 function transactionAmount(tx: Tx): string {
-  const sign = isPrivat() ? '' : tx.kind === 'expense' ? '−' : tx.kind === 'income' ? '+' : '';
+  const sign = isPrivat() ? '' : tx.kind === 'expense' && !tx.investment_symbol ? '−' : tx.kind === 'income' ? '+' : '';
   return sign + showAmount(tx.amount_idr);
 }
 
@@ -378,7 +378,7 @@ function txTable(txs: Tx[], accName: Map<number, string>): string {
       (t) => `<tr><td style="white-space:nowrap">${escHtml(fmtTransactionDate(t.occurred_at))}</td>
       <td>${transactionNote(t) || '—'}${t.kind === 'transfer' ? `<div class="muted">→ ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}</div>` : ''}</td>
       <td>${escHtml(t.category)}</td><td>${escHtml(accName.get(t.account_id ?? -1) ?? '—')}</td>
-      <td style="text-align:right" class="${t.kind === 'expense' ? 'neg' : t.kind === 'income' ? 'pos' : ''}"><strong>${transactionAmount(t)}</strong></td>
+      <td style="text-align:right" class="${t.kind === 'expense' && !t.investment_symbol ? 'neg' : t.kind === 'income' ? 'pos' : ''}"><strong>${transactionAmount(t)}</strong></td>
       <td style="text-align:right;white-space:nowrap"><button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px">Ubah</button> <button class="btn-ghost" data-del="${t.id}" style="min-height:40px">Hapus</button></td></tr>`,
     )
     .join('')}</tbody></table>`;
@@ -387,9 +387,9 @@ function txTable(txs: Tx[], accName: Map<number, string>): string {
 function txCards(txs: Tx[], accName: Map<number, string>): string {
   return txs
     .map((t) => {
-      const avatarBg = t.kind === 'expense' ? '#e5484d' : t.kind === 'income' ? '#0e9f6e' : '#2b3445';
-      const avatarSign = t.kind === 'expense' ? '−' : t.kind === 'income' ? '+' : '⇄';
-      const amtCls = t.kind === 'expense' ? 'neg' : t.kind === 'income' ? 'pos' : '';
+      const avatarBg = t.kind === 'expense' && !t.investment_symbol ? '#e5484d' : t.kind === 'income' ? '#0e9f6e' : '#2b3445';
+      const avatarSign = t.kind === 'expense' && !t.investment_symbol ? '−' : t.kind === 'income' ? '+' : '⇄';
+      const amtCls = t.kind === 'expense' && !t.investment_symbol ? 'neg' : t.kind === 'income' ? 'pos' : '';
       return `<div class="between tx-detail-row">
       <div class="row"><span class="avatar" style="width:38px;height:38px;font-size:15px;background:${avatarBg}">${avatarSign}</span>
       <div><strong>${escHtml(t.category)}</strong><div class="muted">${transactionNote(t)}${t.kind === 'transfer' ? ` → ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}` : ''} • ${escHtml(accName.get(t.account_id ?? -1) ?? '')} • ${escHtml(fmtTransactionDate(t.occurred_at))}</div></div></div>
@@ -412,6 +412,23 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   wireTxNotes(body);
   const save = body.querySelector<HTMLButtonElement>('#f-save')!;
   const type = body.querySelector<HTMLSelectElement>('#f-kind')!;
+  const fields = body.querySelector<HTMLElement>('#purchase-fields')!;
+  const assetType = fields.querySelector<HTMLSelectElement>('#p-type')!;
+  const asset = fields.querySelector<HTMLSelectElement>('#p-symbol')!;
+  const custom = fields.querySelector<HTMLInputElement>('#p-custom')!;
+  let options: { type: string; symbol: string; name: string }[] = [];
+  const fillAssets = () => {
+    const seen = new Set<string>();
+    asset.innerHTML = options.filter(a => a.type === assetType.value && !seen.has(a.symbol) && seen.add(a.symbol))
+      .map(a => `<option value="${escAttr(a.symbol)}">${escHtml(a.name || a.symbol)} (${escHtml(a.symbol)})</option>`).join('') + '<option value="">Aset lain…</option>';
+    custom.hidden = Boolean(asset.value);
+  };
+  asset.onchange = () => { custom.hidden = Boolean(asset.value); };
+  assetType.onchange = fillAssets;
+  type.addEventListener('change', () => { fields.hidden = type.value !== 'purchase'; });
+  fields.hidden = type.value !== 'purchase';
+  fillAssets();
+  void api.get('/api/portfolio/purchase-options').then(data => { options = data as typeof options; fillAssets(); }).catch(() => {});
   save.onclick = async () => {
     if (save.disabled) return;
     save.disabled = type.disabled = true;
@@ -420,7 +437,8 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
     try {
       const date = v('#f-date');
       const kind = v('#f-kind');
-      const saved = await postFinance('/api/transactions', {
+      const saved = await postFinance(kind === 'purchase' ? '/api/portfolio/purchases' : '/api/transactions', {
+        ...(kind === 'purchase' ? { type: assetType.value, symbol: asset.value || custom.value.trim(), name: options.find(a => a.type === assetType.value && a.symbol === asset.value)?.name || custom.value.trim(), qty: readDecimal(fields.querySelector('#p-qty')!) } : {}),
         kind,
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
         account_id: Number(v('#f-acc')),
@@ -449,12 +467,13 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     occurred_at: tx.occurred_at,
     lockKind: true,
   };
-  const kind = tx.investment_symbol ? 'investment_withdrawal' : cashTransferKind(tx.kind, tx.category) ?? tx.kind;
+  const kind = tx.investment_symbol ? (tx.kind === 'expense' ? 'purchase' : 'investment_withdrawal') : cashTransferKind(tx.kind, tx.category) ?? tx.kind;
   const { close, el: body } = openModal(`Ubah Transaksi`, txForm(accounts, kind, init));
   wireCatOptions(body);
   wireTxAccounts(body, accounts);
   wireTxNotes(body);
   const dateField = body.querySelector<HTMLInputElement>('#f-date')!;
+  if (kind === 'purchase') body.querySelector<HTMLInputElement>('#f-amount')!.readOnly = true;
   const originalDate = dateField.value;
   (body.querySelector('#f-save') as HTMLButtonElement).onclick = async (e) => {
     const btn = e.target as HTMLButtonElement;

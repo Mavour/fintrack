@@ -71,7 +71,7 @@ export function getDashboard(db: Database.Database, month?: string): DashboardSu
   const expenseRows = db
     .prepare(
       `SELECT category, SUM(amount_idr) AS total_idr FROM transactions
-       WHERE kind = 'expense' AND strftime('%Y-%m', occurred_at, '+8 hours') = ?
+       WHERE kind = 'expense' AND id NOT IN (SELECT transaction_id FROM investment_withdrawals) AND strftime('%Y-%m', occurred_at, '+8 hours') = ?
        GROUP BY category ORDER BY total_idr DESC`,
     )
     .all(m) as Array<{ category: string; total_idr: number }>;

@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
-import { listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
+import { getAssetBySymbol, upsertAsset, listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
 import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
 import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
@@ -70,6 +70,42 @@ const InvestmentPaymentSchema = CreateTxSchema.pick({
 }).extend({
   symbol: z.string().trim().min(1).max(40).transform((symbol) => symbol.toUpperCase()),
 });
+export const PurchaseSchema = InvestmentPaymentSchema.extend({
+  type: z.enum(['crypto', 'reksadana']),
+  name: z.string().trim().max(120).default(''),
+  qty: z.string().regex(/^\d+(?:\.\d+)?$/).max(40).refine(v => parseQty(v).gt(0), 'Jumlah unit harus positif'),
+});
+
+function refreshAverageCost(db: Database.Database, symbol: string): void {
+  const asset = getAssetBySymbol(db, symbol)!;
+  const qty = parseQty(asset.qty);
+  const average = qty.isZero() ? 0 : parseQty(String(asset.total_cost_idr)).div(qty).round().toNumber();
+  if (!Number.isSafeInteger(average)) throw Object.assign(new Error('Harga rata-rata per unit terlalu besar'), { statusCode: 400 });
+  db.prepare('UPDATE assets SET avg_buy_price_idr = ? WHERE id = ?').run(average, asset.id);
+}
+
+export function purchaseInvestment(db: Database.Database, payment: z.infer<typeof PurchaseSchema>): Tx {
+  return db.transaction(() => {
+    requireActiveBank(db, payment.account_id);
+    const before = snapshotBalances(db, payment.account_id);
+    const tx = createTransaction(db, { ...payment, kind: 'expense', category: 'Investasi' }, false);
+    const asset = getAssetBySymbol(db, payment.symbol) ?? upsertAsset(db, {
+      type: payment.type, symbol: payment.symbol, name: payment.name, qty: '0', avg_buy_price_idr: 0,
+    });
+    if (asset.type !== payment.type || asset.superseded_by_wallet) throw Object.assign(new Error('Pilih aset manual dengan tipe yang sesuai'), { statusCode: 400 });
+    restoreWithdrawnAsset(db, { asset_id: asset.id, qty: payment.qty, cost_idr: payment.amount_idr });
+    refreshAverageCost(db, asset.symbol);
+    const price = parseQty(String(payment.amount_idr)).div(payment.qty).toNumber();
+    if (!Number.isFinite(price)) throw new Error('Harga per unit terlalu besar');
+    db.prepare("INSERT OR IGNORE INTO price_cache (symbol, price_idr, source, fetched_at) VALUES (?, ?, 'manual', datetime('now'))").run(asset.symbol, price);
+    db.prepare('INSERT INTO investment_withdrawals (transaction_id, symbol, asset_id, qty, cost_idr) VALUES (?, ?, ?, ?, ?)')
+      .run(tx.id, asset.symbol, asset.id, payment.qty, payment.amount_idr);
+    const result = getTransaction(db, tx.id)!;
+    recordFinanceChange(db, 'create', tx.id, { accounts: before }, { tx: result, accounts: snapshotBalances(db, payment.account_id) });
+    return result;
+  }).immediate();
+}
+
 export const InvestmentWithdrawalSchema = z.discriminatedUnion('source', [
   InvestmentPaymentSchema.extend({
     source: z.literal('manual'),
@@ -262,7 +298,7 @@ export function listTransactions(
   const where: string[] = [];
   const params: unknown[] = [];
   if (kind) {
-    where.push(kind === 'income' ? 'kind = ? AND transaction_id IS NULL' : 'kind = ?');
+    where.push(kind !== 'transfer' ? 'kind = ? AND transaction_id IS NULL' : 'kind = ?');
     params.push(kind);
   }
   if (month) {
@@ -289,6 +325,8 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       note: parsed.note ?? existing.note,
       occurred_at: parsed.occurred_at ?? existing.occurred_at,
     };
+    if (existing.investment_symbol && existing.kind === 'expense' && existing.amount_idr !== next.amount_idr)
+      throw Object.assign(new Error('Hapus dan catat ulang untuk mengubah nominal investasi'), { statusCode: 400 });
     validateShape(next);
     const cashKind = cashTransferKind(next.kind, next.category);
     if (next.account_id !== existing.account_id || cashKind !== previousCashKind) {
@@ -328,7 +366,14 @@ export function deleteTransaction(db: Database.Database, id: number): void {
     if (existing.investment_symbol) {
       const withdrawn = db.prepare('SELECT asset_id, qty, cost_idr FROM investment_withdrawals WHERE transaction_id = ? AND asset_id IS NOT NULL')
         .get(id) as WithdrawnAsset | undefined;
-      if (withdrawn) restoreWithdrawnAsset(db, withdrawn);
+      if (withdrawn && existing.kind === 'expense') {
+        const asset = getAssetBySymbol(db, existing.investment_symbol)!;
+        if ((asset.total_cost_idr ?? 0) < existing.amount_idr)
+          throw Object.assign(new Error('Modal tersisa tidak cukup untuk membatalkan pembelian'), { statusCode: 409 });
+        withdrawAssetUnits(db, asset.symbol, withdrawn.qty);
+        db.prepare('UPDATE assets SET total_cost_idr = ? WHERE id = ?').run(asset.total_cost_idr! - existing.amount_idr, asset.id);
+        refreshAverageCost(db, asset.symbol);
+      } else if (withdrawn) restoreWithdrawnAsset(db, withdrawn);
     }
     db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
     recordFinanceChange(db, 'delete', id, before, { accounts: snapshotBalances(db, ...ids) });

@@ -76,6 +76,7 @@ export const TX_CATEGORIES: Record<string, string[]> = {
   transfer: ['Pindah Dana'],
   withdrawal: [cashTransfers.withdrawal.category],
   deposit: [cashTransfers.deposit.category],
+  purchase: ['Investasi'],
   investment_withdrawal: ['Pencairan Investasi'],
 };
 
@@ -110,7 +111,7 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
     const eligible = (field: HTMLSelectElement, type?: 'bank' | 'cash') => type
       ? accounts.filter((a) => (a.type === type && a.is_active) || (editing && String(a.id) === field.value))
       : accounts;
-    const sources = eligible(from, investment ? 'bank' : cashTransfer?.from);
+    const sources = eligible(from, investment || kind.value === 'purchase' ? 'bank' : cashTransfer?.from);
     const destinations = eligible(to, cashTransfer?.to);
     fill(from, sources, cashKind === 'deposit' ? 'Belum ada akun tunai aktif' : 'Belum ada akun bank aktif');
     fill(to, destinations, cashKind === 'deposit' ? 'Belum ada akun bank aktif' : 'Belum ada akun tunai aktif');
@@ -126,7 +127,7 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
       ? 'Tambahkan akun bank dan akun bertipe tunai yang aktif di menu Akun &amp; Bank terlebih dahulu.'
       : cashKind === 'deposit' ? 'Saldo tunai berkurang dan saldo bank bertambah sesuai nominal. Total uang tetap sama.'
       : 'Saldo bank berkurang dan saldo tunai bertambah sesuai nominal. Total uang tetap sama.';
-    save.disabled = missing;
+    save.disabled = missing || (kind.value === 'purchase' && !sources.length);
   };
   kind.addEventListener('change', sync);
   sync();
@@ -167,7 +168,7 @@ export function wireCatOptions(body: HTMLElement): void {
   };
   kindSel.addEventListener('change', () => {
     showEditor(false);
-    catSel.disabled = Boolean(cashTransferKind(kindSel.value));
+    catSel.disabled = kindSel.value === 'purchase' || Boolean(cashTransferKind(kindSel.value));
     controls.hidden = kindSel.value === 'transfer' || catSel.disabled;
     refill('');
   });
@@ -280,6 +281,7 @@ const KIND_LABEL: Record<string, string> = {
   transfer: 'Transfer',
   withdrawal: cashTransfers.withdrawal.category,
   deposit: cashTransfers.deposit.category,
+  purchase: 'Investasi',
   investment_withdrawal: 'Pencairan Investasi',
 };
 
@@ -314,7 +316,7 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
 
   const cats = catOptions(kind, [], init?.category ?? '');
   const cashKind = cashTransferKind(kind);
-  const fixedCategory = Boolean(cashKind) || kind === 'investment_withdrawal';
+  const fixedCategory = Boolean(cashKind) || kind === 'purchase' || kind === 'investment_withdrawal';
 
   const fields: string[] = [];
   if (init?.lockKind) {
@@ -328,12 +330,19 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
         <option value="expense" ${kind === 'expense' ? 'selected' : ''}>Pengeluaran</option>
         <option value="income" ${kind === 'income' ? 'selected' : ''}>Pemasukan (Top Up)</option>
         <option value="transfer" ${kind === 'transfer' ? 'selected' : ''}>Transfer</option>
+        <option value="purchase" ${kind === 'purchase' ? 'selected' : ''}>Investasi</option>
         <option value="withdrawal" ${kind === 'withdrawal' ? 'selected' : ''}>${cashTransfers.withdrawal.category}</option>
         <option value="deposit" ${kind === 'deposit' ? 'selected' : ''}>${cashTransfers.deposit.category}</option>
       </select>`,
     );
   }
 
+  if (!init?.lockKind) fields.push(`<div id="purchase-fields" hidden>
+    <label for="p-type">Jenis investasi</label><select id="p-type"><option value="reksadana">Reksadana</option><option value="crypto">Crypto</option></select>
+    <label for="p-symbol">Nama aset</label><select id="p-symbol"></select>
+    <input id="p-custom" aria-label="Simbol aset lain" placeholder="Simbol aset lain" maxlength="20" hidden />
+    <label for="p-qty">Jumlah unit yang dibeli</label><input id="p-qty" data-number="decimal" inputmode="decimal" />
+  </div>`);
   fields.push(
     `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" data-number inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
   );

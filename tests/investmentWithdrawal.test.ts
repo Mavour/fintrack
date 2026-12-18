@@ -33,6 +33,21 @@ describe('investment withdrawal and account corrections', () => {
 
   afterEach(async () => { await app.close(); db.close(); });
 
+  it.each([['reksadana', 'RD66'], ['crypto', 'SOL']])('moves bank funds into a %s holding', async (type, symbol) => {
+    const payload = { type, symbol, name: symbol, qty: '0.25', amount_idr: 30_000, account_id: bank };
+    const purchase = () => app.inject({ method: 'POST', url: '/api/portfolio/purchases', payload });
+    const first = await purchase();
+    expect(first.statusCode).toBe(201);
+    expect((await purchase()).statusCode).toBe(400);
+    expect(balance(bank)).toBe(20_000);
+    expect(getAssetBySymbol(db, symbol)).toMatchObject({ qty: '0.25', total_cost_idr: 30_000 });
+    expect(getDashboard(db).expense_this_month_idr).toBe(0);
+    expect((await app.inject({ method: 'GET', url: '/api/transactions?kind=expense' })).json()).toEqual([]);
+    expect((await app.inject({ method: 'DELETE', url: `/api/transactions/${first.json().id}` })).statusCode).toBe(200);
+    expect(balance(bank)).toBe(50_000);
+    expect(getAssetBySymbol(db, symbol)).toMatchObject({ qty: '0', total_cost_idr: 0 });
+  });
+
   it.each([
     { type: 'reksadana', symbol: 'RD66', qty: '125.25', sold: '25.05', remaining: '100.2', cost: 100_000, remainingCost: 80_000 },
     { type: 'crypto', symbol: 'SOL', qty: '0.34567890123456789', sold: '0.34567890123456789', remaining: '0', cost: null, remainingCost: null },

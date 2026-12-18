@@ -54,7 +54,7 @@ export function setBudget(db: Database.Database, input: z.infer<typeof budgetInp
 export function listBudgets(db: Database.Database, month: string) {
   return db.prepare(`WITH spending AS (
     SELECT trim(category) AS category, SUM(amount_idr) AS spent_idr FROM transactions
-    WHERE kind = 'expense' AND strftime('%Y-%m', occurred_at, '+8 hours') = ?
+    WHERE kind = 'expense' AND id NOT IN (SELECT transaction_id FROM investment_withdrawals) AND strftime('%Y-%m', occurred_at, '+8 hours') = ?
     GROUP BY trim(category) COLLATE NOCASE
   )
   SELECT b.category, b.amount_idr, COALESCE(s.spent_idr, 0) AS spent_idr
