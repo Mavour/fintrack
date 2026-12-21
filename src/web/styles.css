@@ -1191,17 +1191,10 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .kpr-page summary { cursor: pointer; padding: 10px 0; color: var(--primary-dark); }
 .kpr-page textarea { width: 100%; color: var(--text); background: var(--card); }
 .kpr-page .tbl-wrap { overflow-x: auto; max-height: 65vh; }
-.kpr-entry {
-  display: inline-flex; align-items: center; gap: 12px; justify-self: start;
-  grid-column: 1 / -1; max-width: 100%; padding: 10px 15px;
-  background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 14px;
-}
-.kpr-entry:hover, .kpr-entry:focus-visible { background: var(--primary-soft); border-color: var(--primary); text-decoration: none; }
-.kpr-entry strong, .kpr-entry small { display: block; }
-.kpr-entry small { color: var(--muted); font-size: 12px; }
-.kpr-entry > :last-child { margin-left: 10px; color: var(--primary); }
-.kpr-icon { display: grid; place-items: center; background: var(--primary-soft); color: var(--primary-dark); width: 38px; height: 38px; border-radius: 10px; }
-.kpr-icon svg { width: 22px; }
+.kpr-toolbar { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+.kpr-entry { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 12px; color: var(--primary-dark); background: var(--primary-soft); font-weight: 700; }
+.kpr-entry svg { width: 19px; height: 19px; }
+.kpr-entry:hover, .kpr-entry:focus-visible { border-color: var(--primary); text-decoration: none; }
 .kpr-page > .card { margin: 0; }
 .kpr-page > a { justify-self: start; }
 .kpr-page h2 { margin: 0; }
@@ -1232,3 +1225,25 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .kpr-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .kpr-sim-link { display: inline-flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 14px; color: var(--primary-dark); background: var(--primary-soft); border: 1px solid var(--border); border-radius: 12px; font-weight: 700; }
 .kpr-sim-link:hover, .kpr-sim-link:focus-visible { border-color: var(--primary); text-decoration: none; }
+
+.kpr-simulator #sim { max-width: 58rem; gap: 16px; }
+.kpr-simulator fieldset { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 18px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.kpr-simulator legend { padding: 0 5px; font-weight: 700; }
+.kpr-simulator label { min-width: 0; color: var(--muted); }
+.kpr-simulator :is(input,select) { width: 100%; min-width: 0; margin: 0; }
+.kpr-simulator form button { justify-self: start; }
+.kpr-simulator #results:not(:empty) { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 20px; }
+.sim-impact, .sim-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 10px 0; }
+.sim-impact { background: var(--primary-soft); padding: 16px; border-radius: 12px; }
+.sim-impact strong { display: block; font-size: clamp(1.2rem,2vw,1.8rem); overflow-wrap: anywhere; }
+.sim-comparison section { padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.sim-comparison h4, .sim-comparison dl { margin: 0; }
+.sim-comparison dl > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px; margin-top: 8px; }
+.sim-comparison dt { color: var(--muted); }
+.sim-comparison dd { font-weight: 650; margin: 0; }
+@media (max-width: 600px) {
+  .kpr-simulator fieldset, .sim-comparison { grid-template-columns: minmax(0,1fr); }
+  .sim-impact { grid-template-columns: 1fr; }
+  .kpr-simulator form button { width: 100%; }
+  .kpr-page details, .kpr-page label, .kpr-page input { min-width: 0; max-width: 100%; }
+}

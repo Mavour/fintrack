@@ -52,6 +52,8 @@ try {
   await page.locator('#bottomnav a[href="#/kelola"]').click();
   const link = page.getByRole('link', { name: 'KPR', exact: true });
   await link.waitFor();
+  assert.equal(await page.locator("#pagehead .kpr-entry").count(),1);
+  assert.equal(await page.locator("#btn-privat, #btn-record").count(),0);
   assert.equal(await page.getByText('Rumah contoh', { exact: false }).count(), 0);
   assert.deepEqual(requests, []);
   await link.click();
@@ -65,6 +67,12 @@ try {
   await page.locator('#sim [name="extra"]').fill('250000');
   await page.getByRole('button', { name: 'Bandingkan' }).click();
   await page.getByText('Dengan ekstra', { exact: true }).waitFor();
+  const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/api/prices');
+  await page.evaluate(() => document.dispatchEvent(new Event('api:retry')));
+  await refresh;
+  assert.equal(await page.locator('#sim [name="budget"]').inputValue(), '5000000');
+  assert.equal(await page.getByText('Dengan ekstra',{exact:true}).isVisible(),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
   await page.getByRole('link', {name: 'Kembali ke ringkasan KPR',exact:false}).click();
   await page.getByRole('link', { name: 'Kembali ke Kelola', exact: false }).click();
   await link.waitFor();

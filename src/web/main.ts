@@ -196,6 +196,10 @@ function renderPagehead(): void {
     return;
   }
   const desktop = isDesktop();
+  if (h === '#/kelola') {
+    pagehead.innerHTML = `<div class="kpr-toolbar">${desktop ? '' : `<span class="date">${todayLong()}</span>`}<a class="kpr-entry" href="#/kelola/kpr">${icons.bank} KPR</a></div>`;
+    return;
+  }
   pagehead.innerHTML = `
     <div class="between" style="width:100%">
       <div>${desktop ? '' : `<div class="date">${todayLong()}</div>`}</div>
@@ -225,9 +229,10 @@ async function openQuickTx(kind: string): Promise<void> {
 }
 
 async function route(background = false): Promise<void> {
-  if (app.querySelector('[data-kpr]') && location.hash.split('?')[0] !== '#/kelola/kpr') app.replaceChildren();
+
   const currentRoute = location.hash.split('?')[0] || '#/';
   if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute.startsWith('#/kelola'))) return;
+  if (app.querySelector('[data-kpr]') && !currentRoute.startsWith('#/kelola/kpr')) app.replaceChildren();
   // Status sesi dicek sekali (cache); login/logout/401 me-reset cache.
   if (getAuthed() === null) {
     try {

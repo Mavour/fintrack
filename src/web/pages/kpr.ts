@@ -112,16 +112,16 @@ export async function renderKpr(el: HTMLElement, route: string) {
     el.innerHTML = `<div class="kpr-page" data-kpr>${
       simulation
         ? `<a href="#/kelola/kpr?bulan=${row?.period ?? ''}">← Kembali ke ringkasan KPR</a>
-    <section class="card"><h2>Simulasi KPR</h2>${
+    <section class="card kpr-simulator"><h2>Simulasi KPR</h2>${
       p && row
-        ? `<p>Ekstra diterapkan setelah cicilan reguler. Mode tenor mempertahankan cicilan hingga bunga berubah, lalu menghitung ulang berdasarkan sisa tenor kontrak. Hasil merupakan simulasi.</p>
-    <form id="sim">${input('start', 'Bulan acuan sebelum cicilan', selected, 'month')}
+        ? `<p class="muted">Bandingkan waktu lunas dan biaya bunga dengan atau tanpa pembayaran ekstra.</p>
+    <form id="sim"><fieldset><legend>Anggaran &amp; periode</legend>${input('start', 'Bulan acuan sebelum cicilan', selected, 'month')}
     ${input('budget', 'Dana tersedia per bulan termasuk cicilan (Rp)', undefined, 'number')}
-    ${input('extra', 'Ekstra pokok per pembayaran (Rp)', 0, 'number')}${input('every', 'Frekuensi dalam bulan (0 = satu kali)', p.frequency, 'number')}
+    </fieldset><fieldset><legend>Pembayaran ekstra</legend>${input('extra', 'Ekstra pokok per pembayaran (Rp)', 0, 'number')}${input('every', 'Frekuensi dalam bulan (0 = satu kali)', p.frequency, 'number')}
     ${input('target', 'Target lunas opsional (hitung ekstra rutin)', null, 'month', true)}
-    ${select('mode', 'Mode simulasi', modes, p.mode)}${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'number', true)}
+    ${select('mode', 'Mode simulasi', modes, p.mode)}</fieldset><details class="sim-assumptions"><summary>Asumsi bunga dan penalti</summary><fieldset><legend>Tarif simulasi</legend>${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'number', true)}
     ${input('fixedFee', 'Penalti fixed (%)', p.fixedFee, 'number')}${input('floatFee', 'Penalti floating (%)', p.floatFee, 'number')}
-    <button>Bandingkan</button></form><div id="results" aria-live="polite"></div>`
+    </fieldset><p>Ekstra dibayar setelah cicilan reguler. Pada mode kurangi tenor, cicilan dihitung ulang saat bunga berubah berdasarkan sisa tenor kontrak.</p></details><button class="btn-primary">Bandingkan</button></form><div id="results" aria-live="polite"></div>`
         : '<p>Isi profil pinjaman di ringkasan KPR untuk mulai simulasi.</p>'
     }</section>`
         : summary()
@@ -200,8 +200,8 @@ export async function renderKpr(el: HTMLElement, route: string) {
         const insufficient = peak.gt(Number(d.get('budget')));
         const under = alt.some((r) => r.simulated.gt(0) && r.simulated.lt(r.payment.mul(p.minimum)));
         el.querySelector('#results')!.innerHTML =
-          `<div class="tbl-wrap"><table class="data"><thead><tr><th>Skenario</th><th>Lunas</th><th>Total bunga</th><th>Penalti / biaya</th><th>Arus kas sejak ${start}</th></tr></thead><tbody>${[base, alt].map((rs, i) => `<tr><td>${i ? 'Dengan ekstra' : 'Tanpa ekstra'}</td><td>${rs.at(-1)!.period}</td><td>${currency(sum(rs, 'interest'))}</td><td>${currency(sum(rs, 'fee'))}</td><td>${currency(cost(rs))}</td></tr>`).join('')}</tbody></table></div>
-      <p>Hemat ${base.length - alt.length} bulan · Penghematan bersih setelah penalti ${currency(cost(base).minus(cost(alt)))}</p>
+          `<h3>Hasil perbandingan</h3><div class="sim-impact"><div><small>Penghematan bersih setelah penalti</small><strong>${currency(cost(base).minus(cost(alt)))}</strong></div><div><small>Waktu dihemat</small><strong>${base.length-alt.length} bulan</strong></div></div>
+      <div class="sim-comparison">${[base,alt].map((rs,i)=>`<section><h4>${i?'Dengan ekstra':'Tanpa ekstra'}</h4><dl>${[['Proyeksi lunas',monthLabel(rs.at(-1)!.period)],['Total bunga',currency(sum(rs,'interest'))],['Penalti / biaya',currency(sum(rs,'fee'))],['Arus kas sejak '+monthLabel(start),currency(cost(rs))]].map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl></section>`).join('')}</div>
       <p>Alokasi bulanan tertinggi termasuk penalti ${currency(peak)}.</p><p>Cicilan awal ${currency(alt[0].payment)} · Ekstra pertama ${currency(alt[0].simulated)} setelah cicilan bulan acuan. ${sc.every ? 'Tabungan pokok ekstra per bulan ' + currency(allocation) : 'Ekstra satu kali'}.</p>
       ${insufficient ? '<p>Dana tersedia belum cukup.</p>' : ''}${under ? '<p>Ekstra di bawah minimum asumsi bank.</p>' : ''}${sc.every > 0 && sc.every < p.frequency ? '<p>Frekuensi lebih sering dari asumsi bank.</p>' : ''}`;
       });
