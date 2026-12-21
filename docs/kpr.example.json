@@ -1,0 +1,5 @@
+{
+  "label":"Rumah contoh","bank":"Bank Contoh","principal":120000000,"first":"2025-04","due":null,"term":60,
+  "phases":[{"from":1,"to":12,"rate":3,"floating":false},{"from":13,"to":60,"rate":7,"floating":true}],
+  "fixedFee":1,"floatFee":2,"minimum":2,"frequency":6,"mode":"payment","snapshot":null,"paid":[],"extras":[]
+}

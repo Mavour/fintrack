@@ -94,7 +94,7 @@ export async function renderFinance(el: HTMLElement): Promise<void> {
   const pending = pendingFinanceSaves();
   const active = accounts.filter((account) => account.is_active);
   const accountOptions = active.map((account) => `<option value="${account.id}">${escHtml(account.name)}</option>`).join('');
-  el.innerHTML = `<div class="finance-grid">
+  el.innerHTML = `<div class="finance-grid"><a class="card finance-section" href="#/kelola/kpr">KPR</a>
     ${pending.length ? `<section class="card finance-section">
       <h2 class="section-heading">Simpan tertunda</h2><p class="muted">Coba lagi untuk memastikan status pencatatan sebelumnya.</p>
       <ul class="finance-list">${pending.map((entry, index) => `<li class="between wrap"><span>${escHtml(entry.label)}</span>

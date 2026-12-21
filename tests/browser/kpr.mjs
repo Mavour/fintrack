@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { buildApp } from '../../dist/server/app.js';
+import { closeDatabase } from '../../dist/server/db/database.js';
+import { importKpr } from '../../scripts/import-kpr.mjs';
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'fintrack-kpr-test-'));
+const database = path.join(folder, 'test.db'),
+  input = path.join(folder, 'fixture.json');
+Object.assign(process.env, {
+  DATABASE_PATH: database,
+  APP_PASSWORD: 'test-kpr-password',
+  SESSION_SECRET: 'test-only-kpr-session-32-characters',
+  SEED_WALLETS: '[]',
+  PORTFOLIO_SNAPSHOT_PATH: path.join(folder, 'absent'),
+  NODE_ENV: 'production',
+  LOG_LEVEL: 'silent',
+});
+const { app, db } = await buildApp();
+let browser;
+try {
+  const baseURL = await app.listen({ host: '127.0.0.1', port: 0 });
+  for (const method of ['GET', 'PUT'])
+    assert.equal((await app.inject({ url: '/api/kpr', method })).statusCode, 401);
+  fs.copyFileSync('docs/kpr.example.json', input);
+  db.prepare("INSERT INTO accounts (name,type,balance_idr) VALUES ('Contoh','bank',340000)").run();
+  browser = await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true });
+  assert.equal(
+    (await ctx.request.post('/api/auth/login', { data: { password: process.env.APP_PASSWORD } })).status(),
+    200,
+  );
+  const dashboard = async () => (await ctx.request.get('/api/dashboard')).json();
+  const before = await dashboard();
+  importKpr('preview', input);
+  assert.equal(db.prepare('SELECT count(*) FROM kpr_profile').pluck().get(), 0);
+  importKpr('apply', input, database);
+  const saved = db.prepare('SELECT * FROM kpr_profile').all();
+  importKpr('apply', input, database);
+  assert.equal(saved.length, 1);
+  assert.deepEqual(db.prepare('SELECT * FROM kpr_profile').all(), saved);
+  assert.deepEqual(await dashboard(), before);
+  const page = await ctx.newPage();
+  const requests = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/kpr') requests.push(r.method());
+  });
+  await page.goto('/');
+  await page.locator('#bottomnav a[href="#/kelola"]').click();
+  const link = page.getByRole('link', { name: 'KPR', exact: true });
+  await link.waitFor();
+  assert.equal(await page.getByText('Rumah contoh', { exact: false }).count(), 0);
+  assert.deepEqual(requests, []);
+  await link.click();
+  await page.getByRole('heading', { name: 'Rumah contoh · Bank Contoh' }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.locator('#sim [name="budget"]').fill('5000000');
+  await page.locator('#sim [name="extra"]').fill('250000');
+  await page.getByRole('button', { name: 'Bandingkan' }).click();
+  await page.getByText('Dengan ekstra', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Kembali ke Kelola', exact: false }).click();
+  await link.waitFor();
+  assert.equal(await page.locator('[data-kpr]').count(), 0);
+  assert.deepEqual(requests, ['GET']);
+  assert.deepEqual(await dashboard(), before);
+  console.log(
+    'Passed: private importer, auth, dashboard isolation, mobile navigation and read-only simulation.',
+  );
+} finally {
+  await browser?.close();
+  await app.close();
+  closeDatabase();
+  fs.rmSync(folder, { recursive: true, force: true });
+}

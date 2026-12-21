@@ -255,3 +255,8 @@ CREATE TABLE IF NOT EXISTS token_icons (
   icon TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS kpr_profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  profile_json TEXT NOT NULL
+);

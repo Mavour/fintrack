@@ -12,6 +12,7 @@ import { logger } from './logger.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerPortfolioRoutes } from './routes/portfolio.js';
+import { registerKprRoutes } from './routes/kpr.js';
 import { registerFinanceRoutes } from './routes/finance.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerWalletRoutes } from './routes/wallets.js';
@@ -82,7 +83,7 @@ export async function buildApp() {
   app.addHook('onRequest', async (req, reply) => {
     if (!req.url.startsWith('/api/')) return;
     if (req.url.startsWith('/api/auth/')) return;
-    if (!getPasswordHash(db)) return; // first-run setup mode
+    if (!getPasswordHash(db) && req.url.split('?')[0] !== '/api/kpr') return; // first-run setup mode
     if (!isSessionValid(db, req.cookies.session)) {
       return reply.code(401).send({ error: 'Belum masuk' });
     }
@@ -91,6 +92,7 @@ export async function buildApp() {
   registerAccountRoutes(app, db);
   registerTransactionRoutes(app, db);
   registerPortfolioRoutes(app, db);
+  registerKprRoutes(app, db);
   registerFinanceRoutes(app, db);
   registerDashboardRoutes(app, db);
   registerWalletRoutes(app, db);

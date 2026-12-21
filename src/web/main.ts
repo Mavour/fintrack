@@ -45,6 +45,7 @@ const TITLES: Record<string, string> = {
   '#/transaksi': 'Transaksi',
   '#/akun': 'Akun & Bank',
   '#/kelola': 'Kelola',
+  '#/kelola/kpr': 'KPR',
   '#/masuk': 'Masuk',
 };
 
@@ -223,8 +224,9 @@ async function openQuickTx(kind: string): Promise<void> {
 }
 
 async function route(background = false): Promise<void> {
+  if (app.querySelector('[data-kpr]') && location.hash.split('?')[0] !== '#/kelola/kpr') app.replaceChildren();
   const currentRoute = location.hash.split('?')[0] || '#/';
-  if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute === '#/kelola')) return;
+  if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute.startsWith('#/kelola'))) return;
   // Status sesi dicek sekali (cache); login/logout/401 me-reset cache.
   if (getAuthed() === null) {
     try {
@@ -272,6 +274,7 @@ async function route(background = false): Promise<void> {
     if (h === '#/portofolio') await renderPortfolio(app, background);
     else if (h === '#/transaksi') await renderTransactions(app);
     else if (h === '#/akun') await renderAccounts(app, background);
+    else if (h === '#/kelola/kpr') await (await import('./pages/kpr.js')).renderKpr(app);
     else if (h === '#/kelola') await renderFinance(app);
     else await renderHome(app, background);
     app.dataset.loadedRoute = h;

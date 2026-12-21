@@ -1184,3 +1184,10 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
   #app { padding-bottom: calc(156px + env(safe-area-inset-bottom)); }
   .position-tabs { top: 112px; }
 }
+.kpr-page { display: grid; gap: 16px; min-width: 0; }
+.kpr-page .card { min-width: 0; padding: 18px; }
+.kpr-page form, .kpr-page label { display: grid; gap: 6px; }
+.kpr-page form { gap: 12px; margin: 12px 0; }
+.kpr-page summary { cursor: pointer; padding: 10px 0; color: var(--primary-dark); }
+.kpr-page textarea { width: 100%; color: var(--text); background: var(--card); }
+.kpr-page .tbl-wrap { overflow-x: auto; max-height: 65vh; }
