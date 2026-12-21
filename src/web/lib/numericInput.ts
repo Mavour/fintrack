@@ -3,7 +3,7 @@ const decimalNumber = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 function groupDigits(value: string): string {
   const [whole, fraction] = value.split(',');
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const grouped = whole.replace(/^(-?)0+(?=\d)/, '$1').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return fraction === undefined ? grouped : `${grouped},${fraction}`;
 }
 
@@ -32,9 +32,11 @@ export function wireNumericInputs(container: HTMLElement): void {
 
       const formatted = groupDigits(plain);
       if (formatted === value) return;
-      let chars = localized.slice(0, caret).replaceAll('.', '').length;
+      const prefix = localized.slice(0, caret).replaceAll('.', '');
+      const removed = plain.length - formatted.replaceAll('.', '').length;
+      let chars = Math.max(0, prefix.length - removed);
       caret = 0;
-      while (chars > 0) {
+      while (chars > 0 && caret < formatted.length) {
         if (formatted[caret] !== '.') chars--;
         caret++;
       }

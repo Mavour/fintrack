@@ -196,6 +196,11 @@ function renderPagehead(): void {
     return;
   }
   const desktop = isDesktop();
+  if (h.startsWith('#/kelola/kpr') || h === '#/portofolio') {
+    pagehead.replaceChildren();
+    pagehead.style.display = 'none';
+    return;
+  }
   if (h === '#/kelola') {
     pagehead.innerHTML = `<div class="kpr-toolbar">${desktop ? '' : `<span class="date">${todayLong()}</span>`}<a class="kpr-entry" href="#/kelola/kpr">${icons.bank} KPR</a></div>`;
     return;

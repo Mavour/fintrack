@@ -428,6 +428,7 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#bottomnav a[href="#/kelola"]').waitFor();
+  await page.locator('#bottomnav a[href="#/transaksi"]').click();
   await openTx('expense', 'simpan put', '1000', '1');
   await dialog.locator('#f-note').focus();
   await suggestions.getByRole('button', { name: 'Simpan putus QA', exact: true }).tap();

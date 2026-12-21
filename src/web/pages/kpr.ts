@@ -1,3 +1,4 @@
+import { readNumber, wireNumericInputs } from '../lib/numericInput.js';
 import { Decimal } from 'decimal.js';
 import { loanSchema, schedule, shiftMonth, type Loan, type Scenario } from '../../shared/kpr.js';
 import { api } from '../lib/api.js';
@@ -8,7 +9,11 @@ import { isPrivat } from '../lib/state.js';
 const currency = (v: Decimal | number) =>
   isPrivat() ? '••••••' : formatIdr(new Decimal(v).round().toNumber());
 const input = (name: string, label: string, value: unknown = '', type = 'text', optional = false) =>
-  `<label>${label}<input name="${name}" type="${type}" value="${escAttr(String(value ?? ''))}" ${type === 'number' ? 'min="0" step="any"' : ''} ${optional ? '' : 'required'}></label>`;
+  {
+    const numeric = type === 'number' || type === 'decimal';
+    const attributes = numeric ? `type="text" data-number="${type === 'decimal' ? 'decimal' : ''}" inputmode="${type === 'decimal' ? 'decimal' : 'numeric'}"` : `type="${type}"`;
+    return `<label>${label}<input name="${name}" ${attributes} value="${escAttr(String(value ?? ''))}" ${optional ? '' : 'required'}></label>`;
+  };
 const select = (name: string, label: string, items: string[][], value?: string) =>
   `<label>${label}<select name="${name}">${items.map(([v, l]) => `<option value="${escAttr(v)}" ${value === v ? 'selected' : ''}>${escHtml(l)}</option>`).join('')}</select></label>`;
 const monthLabel = (period: string) =>
@@ -81,8 +86,8 @@ export async function renderKpr(el: HTMLElement, route: string) {
     <label>Fase bunga per baris: bulan awal, bulan akhir, persen tahunan, fixed/floating
     <textarea name="phases" rows="4" required placeholder="1 12 5 fixed&#10;13 24 8 floating">${escHtml(phaseText)}</textarea></label>
     <h4>Pembayaran ekstra · asumsi / konfirmasi bank</h4>
-    ${input('fixedFee', 'Penalti saat fixed (%)', p?.fixedFee ?? 0, 'number')}${input('floatFee', 'Penalti saat floating (%)', p?.floatFee ?? 0, 'number')}
-    ${input('minimum', 'Minimum ekstra (kelipatan cicilan)', p?.minimum ?? 0, 'number')}${input('frequency', 'Jarak minimum ekstra (bulan)', p?.frequency ?? 1, 'number')}
+    ${input('fixedFee', 'Penalti saat fixed (%)', p?.fixedFee ?? 0, 'decimal')}${input('floatFee', 'Penalti saat floating (%)', p?.floatFee ?? 0, 'decimal')}
+    ${input('minimum', 'Minimum ekstra (kelipatan cicilan)', p?.minimum ?? 0, 'decimal')}${input('frequency', 'Jarak minimum ekstra (bulan)', p?.frequency ?? 1, 'number')}
     ${select('mode', 'Mode proyeksi setelah ekstra', modes, p?.mode)}
     <button class="btn-primary">Simpan profil</button></form></details>
     ${
@@ -119,14 +124,15 @@ export async function renderKpr(el: HTMLElement, route: string) {
     ${input('budget', 'Dana tersedia per bulan termasuk cicilan (Rp)', undefined, 'number')}
     </fieldset><fieldset><legend>Pembayaran ekstra</legend>${input('extra', 'Ekstra pokok per pembayaran (Rp)', 0, 'number')}${input('every', 'Frekuensi dalam bulan (0 = satu kali)', p.frequency, 'number')}
     ${input('target', 'Target lunas opsional (hitung ekstra rutin)', null, 'month', true)}
-    ${select('mode', 'Mode simulasi', modes, p.mode)}</fieldset><details class="sim-assumptions"><summary>Asumsi bunga dan penalti</summary><fieldset><legend>Tarif simulasi</legend>${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'number', true)}
-    ${input('fixedFee', 'Penalti fixed (%)', p.fixedFee, 'number')}${input('floatFee', 'Penalti floating (%)', p.floatFee, 'number')}
+    ${select('mode', 'Mode simulasi', modes, p.mode)}</fieldset><details class="sim-assumptions"><summary>Asumsi bunga dan penalti</summary><fieldset><legend>Tarif simulasi</legend>${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'decimal', true)}
+    ${input('fixedFee', 'Penalti fixed (%)', p.fixedFee, 'decimal')}${input('floatFee', 'Penalti floating (%)', p.floatFee, 'decimal')}
     </fieldset><p>Ekstra dibayar setelah cicilan reguler. Pada mode kurangi tenor, cicilan dihitung ulang saat bunga berubah berdasarkan sisa tenor kontrak.</p></details><button class="btn-primary">Bandingkan</button></form><div id="results" aria-live="polite"></div>`
         : '<p>Isi profil pinjaman di ringkasan KPR untuk mulai simulasi.</p>'
     }</section>`
         : summary()
     }
     <p role="alert" id="k-error"></p></div>`;
+    wireNumericInputs(el);
     const bind = (id: string, fn: (d: FormData) => Promise<void> | void) => {
       const form = el.querySelector<HTMLFormElement>('#' + id);
       if (!form) return;
@@ -136,7 +142,11 @@ export async function renderKpr(el: HTMLElement, route: string) {
         if (button.disabled) return;
         button.disabled = true;
         try {
-          await fn(new FormData(form));
+          const data = new FormData(form);
+          for (const field of form.querySelectorAll<HTMLInputElement>('input[data-number]')) {
+            if (field.value !== '') data.set(field.name, String(readNumber(field)));
+          }
+          await fn(data);
         } catch (err) {
           const msg = el.querySelector('#k-error');
           if (msg) {

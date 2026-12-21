@@ -11,7 +11,7 @@ import { bindTrendHover } from '../components/trendline.js';
 import { donut } from '../components/donut.js';
 import { occurredAtField, openModal, readOccurredAt, type TxAccountRef } from '../components/modal.js';
 import { invalidateTxCache } from './transactions.js';
-import { isDesktop, isPrivat } from '../lib/state.js';
+import { isDesktop, isPrivat, togglePrivat } from '../lib/state.js';
 import { chainBadge, chainLabel, walletChip, walletUrl } from '../lib/chains.js';
 import type { DlmmWalletSnapshot } from '../../shared/meteoraDlmm.js';
 
@@ -280,9 +280,10 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const withBuyPrice = (r: { k: 'm'; a: AssetV } | { k: 'w'; w: WalletTokenV }): boolean =>
     r.k === 'm' ? r.a.total_cost_idr != null || r.a.avg_buy_price_idr > 0 : r.w.has_cost;
   const buttons =
-    `<button class="btn-primary" id="btn-add">+ Tambah Aset</button>
+    `<button class="btn-primary record-fab" id="btn-add">+ Tambah Aset</button>
      <button class="btn-ghost" id="btn-sync">Perbarui Harga</button>
-     <button class="btn-ghost" id="btn-withdraw">Withdraw</button>`;
+     <button class="btn-ghost" id="btn-withdraw">Withdraw</button>
+     <button class="btn-ghost" id="btn-privat" aria-pressed="${isPrivat()}">${isPrivat() ? 'Tampilkan' : 'Privat'}</button>`;
   const analysis = shown.some(withBuyPrice)
     ? `<div class="card"><strong>Analisis Keuntungan</strong>
       <div class="between" style="margin-top:10px"><span class="muted">Laba mengambang</span><strong class="${data.floating_pl_idr >= 0 ? 'pos' : 'neg'}">${show(data.floating_pl_idr)}</strong></div>
@@ -416,6 +417,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     }
   };
   document.getElementById('btn-add')!.onclick = () => openAssetForm(el);
+  el.querySelector<HTMLButtonElement>('#btn-privat')!.onclick = () => { togglePrivat(); void renderPortfolio(el); };
   document.getElementById('btn-withdraw')!.onclick = () => openWithdrawalForm(el);
   bindRowEdit(el);
   bindTrendHover(el);

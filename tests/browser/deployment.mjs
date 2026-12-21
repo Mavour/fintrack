@@ -193,15 +193,22 @@ try {
   assert.equal(await balance.inputValue(), '1.000.000');
   await balance.press('Home');
   await balance.press('Delete');
-  assert.equal(await balance.inputValue(), '000.000');
+  assert.equal(await balance.inputValue(), '0');
   await balance.press('Home');
-  await balance.press('1');
+  await balance.press('End');
+  await balance.pressSequentially('1000000');
   assert.equal(await balance.inputValue(), '1.000.000');
   await account.getByRole('button', { name: 'Simpan' }).click();
   await account.waitFor({ state: 'hidden' });
   assert.equal(db.prepare("SELECT balance_idr FROM accounts WHERE name = 'Bank keyboard test'").get()?.balance_idr, 1000000);
 
   await page.goto('/#/portofolio');
+  await page.locator('#btn-withdraw').waitFor();
+  assert.equal(await page.locator('#btn-record').count(), 0);
+  assert.equal(await page.locator('#btn-add').evaluate(el => getComputedStyle(el).position), 'fixed');
+  const withdrawBox = await page.locator('#btn-withdraw').boundingBox();
+  const privateBox = await page.locator('#btn-privat').boundingBox();
+  assert.ok(Math.abs(withdrawBox.y - privateBox.y) < 2);
   // Simulate the visual viewport changes a mobile keyboard sends to the page.
   await page.evaluate(() => {
     const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
