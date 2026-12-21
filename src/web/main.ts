@@ -46,6 +46,7 @@ const TITLES: Record<string, string> = {
   '#/akun': 'Akun & Bank',
   '#/kelola': 'Kelola',
   '#/kelola/kpr': 'KPR',
+  '#/kelola/kpr/simulasi': 'Simulasi KPR',
   '#/masuk': 'Masuk',
 };
 
@@ -274,7 +275,7 @@ async function route(background = false): Promise<void> {
     if (h === '#/portofolio') await renderPortfolio(app, background);
     else if (h === '#/transaksi') await renderTransactions(app);
     else if (h === '#/akun') await renderAccounts(app, background);
-    else if (h === '#/kelola/kpr') await (await import('./pages/kpr.js')).renderKpr(app);
+    else if (h === '#/kelola/kpr' || h === '#/kelola/kpr/simulasi') await (await import('./pages/kpr.js')).renderKpr(app, h);
     else if (h === '#/kelola') await renderFinance(app);
     else await renderHome(app, background);
     app.dataset.loadedRoute = h;

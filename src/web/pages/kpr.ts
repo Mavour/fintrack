@@ -11,6 +11,11 @@ const input = (name: string, label: string, value: unknown = '', type = 'text', 
   `<label>${label}<input name="${name}" type="${type}" value="${escAttr(String(value ?? ''))}" ${type === 'number' ? 'min="0" step="any"' : ''} ${optional ? '' : 'required'}></label>`;
 const select = (name: string, label: string, items: string[][], value?: string) =>
   `<label>${label}<select name="${name}">${items.map(([v, l]) => `<option value="${escAttr(v)}" ${value === v ? 'selected' : ''}>${escHtml(l)}</option>`).join('')}</select></label>`;
+const monthLabel = (period: string) =>
+  new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
+    new Date(period + '-01T00:00:00Z'),
+  );
+const rateLabel = (value: number) => value.toLocaleString('id-ID') + '%';
 const sides = [
   ['after', 'Sesudah cicilan'],
   ['before', 'Sebelum cicilan'],
@@ -24,12 +29,13 @@ type Rows = ReturnType<typeof schedule>;
 const sum = (rows: Rows, key: 'interest' | 'fee' | 'payment' | 'extra') =>
   rows.reduce((a, r) => a.plus(r[key]), new Decimal(0));
 
-export async function renderKpr(el: HTMLElement) {
-  if (location.hash.split('?')[0] !== '#/kelola/kpr') return;
+export async function renderKpr(el: HTMLElement, route: string) {
+  const simulation = route === '#/kelola/kpr/simulasi';
+  if (location.hash.split('?')[0] !== route) return;
   const state = (await api.get('/api/kpr')) as { revision: number; loan: Loan | null };
-  if (location.hash.split('?')[0] !== '#/kelola/kpr') return;
+  if (location.hash.split('?')[0] !== route) return;
   let loan = state.loan;
-  let selected = today().slice(0, 7),
+  let selected = new URLSearchParams(location.hash.split('?')[1]).get('bulan') || today().slice(0, 7),
     side = 'after';
   let editExtra = -1;
   const draw = () => {
@@ -45,16 +51,26 @@ export async function renderKpr(el: HTMLElement) {
     const phaseText =
       p?.phases.map((f) => [f.from, f.to, f.rate, f.floating ? 'floating' : 'fixed'].join(' ')).join('\n') ??
       '';
-    el.innerHTML = `<div class="kpr-page" data-kpr><a href="#/kelola">← Kembali ke Kelola</a>
-    <section class="card"><h2>Ringkasan</h2>
+    const summary = () => `<a href="#/kelola">← Kembali ke Kelola</a>
+    <section class="card"><div class="kpr-heading"><h2>Ringkasan</h2>
+    ${p && row ? `<a class="kpr-sim-link" href="#/kelola/kpr/simulasi?bulan=${row.period}">Simulasi KPR <span aria-hidden="true">→</span></a>` : ''}</div>
     ${
       p && row
-        ? `<h3>${escHtml(p.label)} · ${escHtml(p.bank)}</h3>
-    <label>Bulan acuan<input id="k-month" type="month" min="${p.first}" max="${rows.at(-1)!.period}" value="${selected}"></label>
-    ${select('side', 'Posisi saldo', sides, side)}
-    <strong>Estimasi sisa pokok · ${currency(side === 'before' ? row.opening : row.balance)}</strong>
-    <p>Cicilan ${currency(row.payment)} · Pokok ${currency(row.principal)} · Bunga ${currency(row.interest)} (${row.annual}% per tahun)</p>
-    <p>Perubahan bunga berikutnya: ${next ? shiftMonth(p.first, next.from - 1) + ' · ' + next.rate + '%' : 'Tidak ada dalam profil'}. Sisa tenor proyeksi: ${rows.length - row.i + (side === 'before' ? 1 : 0)} bulan. ${rows.at(-1)!.balance.isZero() ? 'Proyeksi lunas ' + rows.at(-1)!.period : 'Saldo tersisa pada akhir tenor'}.</p>
+        ? `<h3 class="kpr-lender">${escHtml(p.label)} · ${escHtml(p.bank)}</h3>
+    <div class="kpr-overview"><div class="kpr-balance">
+      <span>Estimasi sisa pokok</span><strong>${currency(side === 'before' ? row.opening : row.balance)}</strong>
+      <small>${side === 'before' ? 'Sebelum' : 'Sesudah'} cicilan ke-${row.i} · ${monthLabel(selected)}</small>
+    </div><div class="kpr-installment">
+      <small>Cicilan ${row.actual ? 'tercatat' : 'estimasi'} · ${monthLabel(selected)}</small><strong>${currency(row.payment)}</strong>
+      ${!isPrivat() && row.payment.gt(0) ? `<div class="kpr-split" aria-hidden="true"><i style="width:${row.principal.div(row.payment).times(100).clamp(0, 100).toNumber()}%"></i></div>` : ''}
+      <div class="kpr-legend"><span>Pokok <b>${currency(row.principal)}</b></span><span>Bunga <b>${currency(row.interest)}</b></span></div>
+    </div></div>
+    <dl class="kpr-facts"><div><dt>Bunga aktif per tahun</dt><dd>${rateLabel(row.annual)}</dd></div>
+    <div><dt>Perubahan berikutnya</dt><dd>${next ? rateLabel(next.rate) + ' · ' + monthLabel(shiftMonth(p.first, next.from - 1)) : 'Tidak terjadwal'}</dd></div>
+    <div><dt>Sisa tenor proyeksi</dt><dd>${rows.length - row.i + (side === 'before' ? 1 : 0)} bulan</dd></div>
+    <div><dt>Proyeksi lunas</dt><dd>${rows.at(-1)!.balance.isZero() ? monthLabel(rows.at(-1)!.period) : 'Saldo masih tersisa'}</dd></div></dl>
+    <div class="kpr-controls"><label>Bulan acuan<input id="k-month" type="month" min="${p.first}" max="${rows.at(-1)!.period}" value="${selected}"></label>
+    ${select('side', 'Posisi saldo', sides, side)}</div>
     ${snap ? `<p>Baki debet bank · ${currency(snap.balance)} pada ${snap.date}, ${snap.side === 'before' ? 'sebelum' : 'sesudah'} cicilan · ${escHtml(snap.source)}</p>` : ''}`
         : '<p>Isi profil pinjaman untuk melihat proyeksi.</p>'
     }
@@ -92,8 +108,11 @@ export async function renderKpr(el: HTMLElement) {
     <form id="extra">${input('date', 'Tanggal pembayaran', extra?.date, 'date')}${input('amount', 'Ekstra pokok (Rp)', extra?.amount, 'number')}${input('fee', 'Penalti / biaya aktual (Rp)', extra?.fee ?? 0, 'number')}
     <button>${extra ? 'Simpan perubahan' : 'Catat pembayaran ekstra'}</button></form></details>`
         : ''
-    }</section>
-    <section class="card"><h2>Simulasi</h2>${
+    }</section>`;
+    el.innerHTML = `<div class="kpr-page" data-kpr>${
+      simulation
+        ? `<a href="#/kelola/kpr?bulan=${row?.period ?? ''}">← Kembali ke ringkasan KPR</a>
+    <section class="card"><h2>Simulasi KPR</h2>${
       p && row
         ? `<p>Ekstra diterapkan setelah cicilan reguler. Mode tenor mempertahankan cicilan hingga bunga berubah, lalu menghitung ulang berdasarkan sisa tenor kontrak. Hasil merupakan simulasi.</p>
     <form id="sim">${input('start', 'Bulan acuan sebelum cicilan', selected, 'month')}
@@ -103,8 +122,10 @@ export async function renderKpr(el: HTMLElement) {
     ${select('mode', 'Mode simulasi', modes, p.mode)}${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'number', true)}
     ${input('fixedFee', 'Penalti fixed (%)', p.fixedFee, 'number')}${input('floatFee', 'Penalti floating (%)', p.floatFee, 'number')}
     <button>Bandingkan</button></form><div id="results" aria-live="polite"></div>`
-        : ''
-    }</section>
+        : '<p>Isi profil pinjaman di ringkasan KPR untuk mulai simulasi.</p>'
+    }</section>`
+        : summary()
+    }
     <p role="alert" id="k-error"></p></div>`;
     const bind = (id: string, fn: (d: FormData) => Promise<void> | void) => {
       const form = el.querySelector<HTMLFormElement>('#' + id);
@@ -127,6 +148,65 @@ export async function renderKpr(el: HTMLElement) {
         }
       };
     };
+    if (simulation) {
+      if (!p) return;
+      bind('sim', (d) => {
+        const start = String(d.get('start')),
+          target = String(d.get('target') ?? '');
+        if (
+          !rows.some((r) => r.period === start) ||
+          (p.snapshot &&
+            (start < p.snapshot.date.slice(0, 7) ||
+              (start === p.snapshot.date.slice(0, 7) && p.snapshot.side === 'after')))
+        )
+          throw Error('Pilih bulan proyeksi sesudah baki debet terbaru.');
+        if (p.paid.some((v) => v.period >= start) || p.extras.some((v) => v.date.slice(0, 7) >= start))
+          throw Error('Mulai simulasi setelah pembayaran aktual terakhir.');
+        const sc: Scenario = {
+          start,
+          every: Number(d.get('every')),
+          extra: Number(d.get('extra')),
+          mode: d.get('mode') as Loan['mode'],
+          floating: d.get('floating') ? Number(d.get('floating')) : undefined,
+          fixedFee: Number(d.get('fixedFee')),
+          floatFee: Number(d.get('floatFee')),
+        };
+        const run = (extra: number) => schedule(p, { ...sc, extra }).filter((r) => r.period >= start);
+        const base = run(0);
+        if (target) {
+          if (target < start || target > base.at(-1)!.period)
+            throw Error('Target harus berada dalam periode simulasi.');
+          let low = 0,
+            high = Math.ceil(base[0].opening.toNumber());
+          while (low < high) {
+            const mid = low + Math.floor((high - low) / 2);
+            if (run(mid).at(-1)!.period <= target) high = mid;
+            else low = mid + 1;
+          }
+          sc.extra = low;
+        }
+        const alt = run(sc.extra);
+        const cost = (rs: Rows) => sum(rs, 'payment').plus(sum(rs, 'extra')).plus(sum(rs, 'fee'));
+        const allocation = sc.every > 0 ? new Decimal(sc.extra).div(sc.every) : new Decimal(sc.extra);
+        const monthly = alt.map((r) => r.payment);
+        let previous = -1;
+        alt.forEach((r, i) => {
+          if (r.simulated.isZero()) return;
+          const saving = r.simulated.plus(r.penalty).div(i - previous);
+          for (let j = previous + 1; j <= i; j++) monthly[j] = monthly[j].plus(saving);
+          previous = i;
+        });
+        const peak = Decimal.max(...monthly);
+        const insufficient = peak.gt(Number(d.get('budget')));
+        const under = alt.some((r) => r.simulated.gt(0) && r.simulated.lt(r.payment.mul(p.minimum)));
+        el.querySelector('#results')!.innerHTML =
+          `<div class="tbl-wrap"><table class="data"><thead><tr><th>Skenario</th><th>Lunas</th><th>Total bunga</th><th>Penalti / biaya</th><th>Arus kas sejak ${start}</th></tr></thead><tbody>${[base, alt].map((rs, i) => `<tr><td>${i ? 'Dengan ekstra' : 'Tanpa ekstra'}</td><td>${rs.at(-1)!.period}</td><td>${currency(sum(rs, 'interest'))}</td><td>${currency(sum(rs, 'fee'))}</td><td>${currency(cost(rs))}</td></tr>`).join('')}</tbody></table></div>
+      <p>Hemat ${base.length - alt.length} bulan · Penghematan bersih setelah penalti ${currency(cost(base).minus(cost(alt)))}</p>
+      <p>Alokasi bulanan tertinggi termasuk penalti ${currency(peak)}.</p><p>Cicilan awal ${currency(alt[0].payment)} · Ekstra pertama ${currency(alt[0].simulated)} setelah cicilan bulan acuan. ${sc.every ? 'Tabungan pokok ekstra per bulan ' + currency(allocation) : 'Ekstra satu kali'}.</p>
+      ${insufficient ? '<p>Dana tersedia belum cukup.</p>' : ''}${under ? '<p>Ekstra di bawah minimum asumsi bank.</p>' : ''}${sc.every > 0 && sc.every < p.frequency ? '<p>Frekuensi lebih sering dari asumsi bank.</p>' : ''}`;
+      });
+      return;
+    }
     const save = async (candidate: Loan) => {
       const validated = loanSchema.safeParse(candidate);
       if (!validated.success) throw Error('Periksa tanggal, nominal, tenor, dan fase bunga.');
@@ -223,61 +303,6 @@ export async function renderKpr(el: HTMLElement) {
         fee: Number(d.get('fee')),
       };
       return save({ ...p, extras });
-    });
-    bind('sim', (d) => {
-      const start = String(d.get('start')),
-        target = String(d.get('target') ?? '');
-      if (
-        !rows.some((r) => r.period === start) ||
-        (p.snapshot &&
-          (start < p.snapshot.date.slice(0, 7) ||
-            (start === p.snapshot.date.slice(0, 7) && p.snapshot.side === 'after')))
-      )
-        throw Error('Pilih bulan proyeksi sesudah baki debet terbaru.');
-      if (p.paid.some((v) => v.period >= start) || p.extras.some((v) => v.date.slice(0, 7) >= start))
-        throw Error('Mulai simulasi setelah pembayaran aktual terakhir.');
-      const sc: Scenario = {
-        start,
-        every: Number(d.get('every')),
-        extra: Number(d.get('extra')),
-        mode: d.get('mode') as Loan['mode'],
-        floating: d.get('floating') ? Number(d.get('floating')) : undefined,
-        fixedFee: Number(d.get('fixedFee')),
-        floatFee: Number(d.get('floatFee')),
-      };
-      const run = (extra: number) => schedule(p, { ...sc, extra }).filter((r) => r.period >= start);
-      const base = run(0);
-      if (target) {
-        if (target < start || target > base.at(-1)!.period)
-          throw Error('Target harus berada dalam periode simulasi.');
-        let low = 0,
-          high = Math.ceil(base[0].opening.toNumber());
-        while (low < high) {
-          const mid = low + Math.floor((high - low) / 2);
-          if (run(mid).at(-1)!.period <= target) high = mid;
-          else low = mid + 1;
-        }
-        sc.extra = low;
-      }
-      const alt = run(sc.extra);
-      const cost = (rs: Rows) => sum(rs, 'payment').plus(sum(rs, 'extra')).plus(sum(rs, 'fee'));
-      const allocation = sc.every > 0 ? new Decimal(sc.extra).div(sc.every) : new Decimal(sc.extra);
-      const monthly = alt.map((r) => r.payment);
-      let previous = -1;
-      alt.forEach((r, i) => {
-        if (r.simulated.isZero()) return;
-        const saving = r.simulated.plus(r.penalty).div(i - previous);
-        for (let j = previous + 1; j <= i; j++) monthly[j] = monthly[j].plus(saving);
-        previous = i;
-      });
-      const peak = Decimal.max(...monthly);
-      const insufficient = peak.gt(Number(d.get('budget')));
-      const under = alt.some((r) => r.simulated.gt(0) && r.simulated.lt(r.payment.mul(p.minimum)));
-      el.querySelector('#results')!.innerHTML =
-        `<div class="tbl-wrap"><table class="data"><thead><tr><th>Skenario</th><th>Lunas</th><th>Total bunga</th><th>Penalti / biaya</th><th>Arus kas sejak ${start}</th></tr></thead><tbody>${[base, alt].map((rs, i) => `<tr><td>${i ? 'Dengan ekstra' : 'Tanpa ekstra'}</td><td>${rs.at(-1)!.period}</td><td>${currency(sum(rs, 'interest'))}</td><td>${currency(sum(rs, 'fee'))}</td><td>${currency(cost(rs))}</td></tr>`).join('')}</tbody></table></div>
-      <p>Hemat ${base.length - alt.length} bulan · Penghematan bersih setelah penalti ${currency(cost(base).minus(cost(alt)))}</p>
-      <p>Alokasi bulanan tertinggi termasuk penalti ${currency(peak)}.</p><p>Cicilan awal ${currency(alt[0].payment)} · Ekstra pertama ${currency(alt[0].simulated)} setelah cicilan bulan acuan. ${sc.every ? 'Tabungan pokok ekstra per bulan ' + currency(allocation) : 'Ekstra satu kali'}.</p>
-      ${insufficient ? '<p>Dana tersedia belum cukup.</p>' : ''}${under ? '<p>Ekstra di bawah minimum asumsi bank.</p>' : ''}${sc.every > 0 && sc.every < p.frequency ? '<p>Frekuensi lebih sering dari asumsi bank.</p>' : ''}`;
     });
   };
   draw();

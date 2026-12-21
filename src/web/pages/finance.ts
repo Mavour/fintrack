@@ -1,3 +1,4 @@
+import { icons } from '../components/icons.js';
 import { api } from '../lib/api.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { pendingFinanceSaves, postFinance, retryFinanceSave } from '../lib/financeRequests.js';
@@ -94,7 +95,7 @@ export async function renderFinance(el: HTMLElement): Promise<void> {
   const pending = pendingFinanceSaves();
   const active = accounts.filter((account) => account.is_active);
   const accountOptions = active.map((account) => `<option value="${account.id}">${escHtml(account.name)}</option>`).join('');
-  el.innerHTML = `<div class="finance-grid"><a class="card finance-section" href="#/kelola/kpr">KPR</a>
+  el.innerHTML = `<div class="finance-grid"><a class="kpr-entry" href="#/kelola/kpr" aria-label="KPR"><span class="kpr-icon">${icons.bank}</span><span><strong>KPR</strong><small>Jadwal cicilan dan simulasi pelunasan</small></span><span aria-hidden="true">→</span></a>
     ${pending.length ? `<section class="card finance-section">
       <h2 class="section-heading">Simpan tertunda</h2><p class="muted">Coba lagi untuk memastikan status pencatatan sebelumnya.</p>
       <ul class="finance-list">${pending.map((entry, index) => `<li class="between wrap"><span>${escHtml(entry.label)}</span>

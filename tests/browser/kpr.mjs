@@ -57,14 +57,19 @@ try {
   await link.click();
   await page.getByRole('heading', { name: 'Rumah contoh · Bank Contoh' }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  assert.equal(await page.locator('#sim').count(), 0);
+  await page.getByRole('link', { name: 'Simulasi KPR' }).click();
+  await page.getByRole('heading', {name:'Simulasi KPR',exact:true}).last().waitFor();
+  assert.equal(await page.locator('#profile').count(), 0);
   await page.locator('#sim [name="budget"]').fill('5000000');
   await page.locator('#sim [name="extra"]').fill('250000');
   await page.getByRole('button', { name: 'Bandingkan' }).click();
   await page.getByText('Dengan ekstra', { exact: true }).waitFor();
+  await page.getByRole('link', {name: 'Kembali ke ringkasan KPR',exact:false}).click();
   await page.getByRole('link', { name: 'Kembali ke Kelola', exact: false }).click();
   await link.waitFor();
   assert.equal(await page.locator('[data-kpr]').count(), 0);
-  assert.deepEqual(requests, ['GET']);
+  assert.deepEqual(requests, ['GET','GET','GET']);
   assert.deepEqual(await dashboard(), before);
   console.log(
     'Passed: private importer, auth, dashboard isolation, mobile navigation and read-only simulation.',
