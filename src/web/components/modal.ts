@@ -109,7 +109,8 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
     const investment = kind.value === 'investment_withdrawal';
     const editing = kind.tagName === 'INPUT';
     const labels = { bank: 'bank', cash: 'tunai', e_wallet: 'e-wallet' };
-    const sourceType = investment || kind.value === 'purchase' ? 'bank' : cashTransfer?.from;
+    const external = kind.value === 'external_transfer';
+    const sourceType = investment || external || kind.value === 'purchase' ? 'bank' : cashTransfer?.from;
     const eligible = (field: HTMLSelectElement, type?: keyof typeof labels) => type
       ? accounts.filter((a) => (a.type === type && a.is_active) || (editing && String(a.id) === field.value))
       : accounts;
@@ -119,14 +120,14 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
     fill(to, destinations, cashTransfer ? `Belum ada akun ${labels[cashTransfer.to]} aktif` : 'Belum ada akun aktif');
     toWrap.style.display = kind.value === 'transfer' || cashTransfer ? 'block' : 'none';
     body.querySelector('label[for="f-acc"]')!.textContent = cashTransfer ? `Dari akun ${labels[cashTransfer.from]}`
-      : investment ? 'Rekening tujuan' : kind.value === 'income' ? 'Masuk ke akun' : 'Dari akun';
+      : external ? 'Rekening asal' : investment ? 'Rekening tujuan' : kind.value === 'income' ? 'Masuk ke akun' : 'Dari akun';
     body.querySelector('label[for="f-to"]')!.textContent = cashTransfer ? `Masuk ke akun ${labels[cashTransfer.to]}` : 'Ke akun';
-    hint.hidden = !cashTransfer;
+    hint.hidden = !cashTransfer && !external;
     const missing = Boolean(cashTransfer) && (!sources.length || !destinations.length);
-    hint.textContent = missing
+    hint.textContent = external ? (sources.length ? '' : 'Tambahkan rekening bank aktif di menu Akun & Bank.') : missing
       ? 'Tambahkan akun asal dan tujuan yang aktif di menu Akun & Bank.'
       : 'Saldo akun asal berkurang dan saldo akun tujuan bertambah. Total uang tetap sama.';
-    save.disabled = missing || (kind.value === 'purchase' && !sources.length);
+    save.disabled = missing || (external && !sources.length) || (kind.value === 'purchase' && !sources.length);
   };
   kind.addEventListener('change', sync);
   sync();
@@ -321,18 +322,18 @@ export interface TxFormInit {
   lockAccounts?: boolean;
 }
 
-function bankPicker(id: 'origin' | 'destination', label: string, value: string, visible: boolean): string {
+function destinationBankPicker(value: string, visible: boolean): string {
   const selected = normalizeDestinationBank(value);
   const banks = [...new Set([...commonDestinationBanks, ...(selected ? [selected] : [])])];
-  return `<div id="f-${id}-bank-wrap"${visible ? '' : ' hidden'}>
-    <label for="f-${id}-bank">${label} (opsional)</label>
-    <select id="f-${id}-bank"><option value="">Pilih bank</option>
+  return `<div id="f-destination-bank-wrap"${visible ? '' : ' hidden'}>
+    <label for="f-destination-bank">Bank tujuan (opsional)</label>
+    <select id="f-destination-bank"><option value="">Pilih bank</option>
       ${banks.map(bank => `<option value="${escAttr(bank)}"${bank === selected ? ' selected' : ''}>${escHtml(bank)}</option>`).join('')}
       <option value="__other__">+ Tambah bank lain</option>
     </select>
-    <div id="f-${id}-custom-bank-wrap" hidden>
-      <label for="f-${id}-custom-bank">Nama bank lain (${label.toLowerCase()})</label>
-      <input id="f-${id}-custom-bank" maxlength="80" placeholder="Ketik nama bank" />
+    <div id="f-destination-custom-bank-wrap" hidden>
+      <label for="f-destination-custom-bank">Nama bank lain</label>
+      <input id="f-destination-custom-bank" maxlength="80" placeholder="Ketik nama bank" />
     </div>
   </div>`;
 }
@@ -374,24 +375,6 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
     `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" data-number inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
   );
 
-  const methods = ['BI-FAST', 'Transfer Online', 'Sesama Bank', 'SKN', 'RTGS', 'ATM'];
-  const previousMethod = init?.transfer_method ?? '';
-  const method = methods.find(item => item.toLowerCase() === previousMethod.toLowerCase()) ?? previousMethod;
-  if (method && !methods.includes(method)) methods.push(method);
-
-  fields.push(`<div id="f-fee-wrap"${supportsAdminFee(kind) ? '' : ' hidden'}>
-    ${bankPicker('origin', 'Bank asal', '', false)}
-    ${bankPicker('destination', 'Bank tujuan', init?.destination_bank ?? '', kind === 'external_transfer')}
-    <label for="f-transfer-method">Metode transfer (opsional)</label>
-    <select id="f-transfer-method"><option value="">Pilih metode</option>
-      ${methods.map(value => `<option value="${escAttr(value)}"${method === value ? ' selected' : ''}>${escHtml(value)}</option>`).join('')}
-    </select>
-    <label for="f-fee">Biaya admin (Rp, opsional)</label>
-    <input id="f-fee" data-number inputmode="numeric" value="${init?.fee_idr || ''}" placeholder="0" aria-describedby="f-fee-hint" />
-    <small id="f-fee-hint" class="muted">Saran mengikuti riwayat atau tarif default antarbank. Sesuaikan jika tarif berbeda.</small>
-    <small id="f-fee-status" class="muted" role="status"></small>
-  </div>`);
-
   if (init?.lockAccounts) {
     fields.push(
       `<label for="f-acc">Dari akun</label><div class="muted" style="margin-top:-6px">${escHtml(accName(init.account_id)) || '—'} — tidak bisa diubah</div><input type="hidden" id="f-acc" value="${escAttr(init.account_id ?? '')}" />`,
@@ -408,6 +391,23 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
       `<div id="f-to-wrap" style="display:none"><label for="f-to">Ke akun</label><select id="f-to">${accOpts(init?.to_account_id)}</select></div>`,
     );
   }
+
+  const methods = ['BI-FAST', 'Transfer Online', 'Sesama Bank', 'SKN', 'RTGS', 'ATM'];
+  const previousMethod = init?.transfer_method ?? '';
+  const method = methods.find(item => item.toLowerCase() === previousMethod.toLowerCase()) ?? previousMethod;
+  if (method && !methods.includes(method)) methods.push(method);
+
+  fields.push(`<div id="f-fee-wrap"${supportsAdminFee(kind) ? '' : ' hidden'}>
+    ${destinationBankPicker(init?.destination_bank ?? '', kind === 'external_transfer')}
+    <label for="f-transfer-method">Metode transfer (opsional)</label>
+    <select id="f-transfer-method"><option value="">Pilih metode</option>
+      ${methods.map(value => `<option value="${escAttr(value)}"${method === value ? ' selected' : ''}>${escHtml(value)}</option>`).join('')}
+    </select>
+    <label for="f-fee">Biaya admin (Rp, opsional)</label>
+    <input id="f-fee" data-number inputmode="numeric" value="${init?.fee_idr || ''}" placeholder="0" aria-describedby="f-fee-hint" />
+    <small id="f-fee-hint" class="muted">Saran mengikuti riwayat atau tarif default antarbank. Sesuaikan jika tarif berbeda.</small>
+    <small id="f-fee-status" class="muted" role="status"></small>
+  </div>`);
 
   fields.push(
     `<div id="f-withdrawal-hint" class="muted" hidden style="margin-top:8px"></div>`,

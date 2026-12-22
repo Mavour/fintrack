@@ -358,7 +358,8 @@ export function createTransaction(db: Database.Database, input: CreateTxInput, a
       requireCashTransferAccount(db, parsed.account_id, cashTransfers[cashKind].from, cashKind);
       requireCashTransferAccount(db, parsed.to_account_id!, cashTransfers[cashKind].to, cashKind);
     } else {
-      requireActiveTxAccount(db, parsed.account_id);
+      if (kind === 'expense' && category === externalTransferCategory) requireActiveBank(db, parsed.account_id);
+      else requireActiveTxAccount(db, parsed.account_id);
       if (parsed.kind === 'transfer') requireActiveTxAccount(db, parsed.to_account_id!);
     }
     const ids = [parsed.account_id, parsed.to_account_id];
@@ -449,9 +450,10 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
     next.note = requireTransferRecipient(next.kind, next.category, next.note);
     validateShape(next);
     const cashKind = cashTransferKind(next.kind, next.category);
-    if (next.account_id !== existing.account_id || cashKind !== previousCashKind) {
+    const external = next.kind === 'expense' && next.category === externalTransferCategory;
+    if (next.account_id !== existing.account_id || cashKind !== previousCashKind || (external && next.category !== existing.category)) {
       if (cashKind) requireCashTransferAccount(db, next.account_id!, cashTransfers[cashKind].from, cashKind);
-      else if (existing.investment_symbol) requireActiveBank(db, next.account_id!);
+      else if (existing.investment_symbol || external) requireActiveBank(db, next.account_id!);
       else requireActiveTxAccount(db, next.account_id!);
     }
     if (next.kind === 'transfer' && (next.to_account_id !== existing.to_account_id || cashKind !== previousCashKind)) {

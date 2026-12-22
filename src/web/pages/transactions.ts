@@ -3,7 +3,7 @@ import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee, normalizeDestinationBank, commonDestinationBanks, defaultBankTransferFee } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee, normalizeDestinationBank, bankFromAccountName, defaultBankTransferFee } from '../../shared/cashTransfer.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal, txForm, wireCatOptions, wireTxAccounts, wireTxNotes, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
@@ -404,14 +404,14 @@ function txCards(txs: Tx[], accName: Map<number, string>): string {
     .join('');
 }
 
-function wireBankPicker(body: HTMLElement, id: 'origin' | 'destination') {
+function wireDestinationBank(body: HTMLElement) {
   const kind = body.querySelector<HTMLInputElement | HTMLSelectElement>('#f-kind')!;
-  const select = body.querySelector<HTMLSelectElement>(`#f-${id}-bank`)!;
-  const custom = body.querySelector<HTMLInputElement>(`#f-${id}-custom-bank`)!;
-  const customWrap = body.querySelector<HTMLElement>(`#f-${id}-custom-bank-wrap`)!;
+  const select = body.querySelector<HTMLSelectElement>('#f-destination-bank')!;
+  const custom = body.querySelector<HTMLInputElement>('#f-destination-custom-bank')!;
+  const customWrap = body.querySelector<HTMLElement>('#f-destination-custom-bank-wrap')!;
   let loaded = false;
   const load = async () => {
-    if (loaded || !['external_transfer', 'transfer'].includes(kind.value)) return;
+    if (loaded || kind.value !== 'external_transfer') return;
     loaded = true;
     try {
       const banks = await api.get('/api/transactions/destination-banks') as string[];
@@ -443,8 +443,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   wireCatOptions(body);
   wireTxAccounts(body, activeAccounts);
   wireTxNotes(body);
-  const destinationBank = wireBankPicker(body, 'destination');
-  const originBank = wireBankPicker(body, 'origin');
+  const destinationBank = wireDestinationBank(body);
   const save = body.querySelector<HTMLButtonElement>('#f-save')!;
   const type = body.querySelector<HTMLSelectElement>('#f-kind')!;
   const fields = body.querySelector<HTMLElement>('#purchase-fields')!;
@@ -462,7 +461,6 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   assetType.onchange = fillAssets;
   type.addEventListener('change', () => { fields.hidden = type.value !== 'purchase'; });
   const feeWrap = body.querySelector<HTMLElement>('#f-fee-wrap')!;
-  const originWrap = body.querySelector<HTMLElement>('#f-origin-bank-wrap')!;
   const destinationWrap = body.querySelector<HTMLElement>('#f-destination-bank-wrap')!;
   const fee = body.querySelector<HTMLInputElement>('#f-fee')!;
   const feeStatus = body.querySelector<HTMLElement>('#f-fee-status')!;
@@ -470,14 +468,6 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   let feeEdited = false;
   let suggested = false;
   let feeLookup = false;
-  let previousSource = '';
-  let previousTarget = '';
-  const knownBank = (name: string | undefined) =>
-    commonDestinationBanks.find(bank => bank === normalizeDestinationBank(name ?? '')) ?? '';
-  const prefillBank = (id: 'origin' | 'destination', name: string | undefined) => {
-    body.querySelector<HTMLSelectElement>(`#f-${id}-bank`)!.value = knownBank(name);
-    body.querySelector<HTMLElement>(`#f-${id}-custom-bank-wrap`)!.hidden = true;
-  };
   fee.addEventListener('input', () => {
     feeEdited = true;
     suggested = false;
@@ -493,24 +483,14 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
     const source = activeAccounts.find(account => String(account.id) === from);
     const target = activeAccounts.find(account => String(account.id) === to);
     const bankTransfer = source?.type === 'bank' && (kind === 'external_transfer' || (kind === 'transfer' && target?.type === 'bank'));
-    originWrap.hidden = !bankTransfer;
-    destinationWrap.hidden = kind !== 'external_transfer' && !bankTransfer;
-    if (previousSource !== from) {
-      prefillBank('origin', source?.type === 'bank' ? source.name : undefined);
-      previousSource = from;
-    }
-    const targetKey = kind === 'transfer' ? to : '';
-    if (previousTarget !== targetKey) {
-      prefillBank('destination', targetKey && target?.type === 'bank' ? target.name : undefined);
-      previousTarget = targetKey;
-    }
+    destinationWrap.hidden = kind !== 'external_transfer';
     if (suggested) fee.value = '';
     suggested = false;
     feeStatus.textContent = '';
     if (feeWrap.hidden || feeEdited) return;
     const method = body.querySelector<HTMLSelectElement>('#f-transfer-method')!.value;
-    const origin = originBank();
-    const destination = destinationBank();
+    const origin = bankFromAccountName(source?.name ?? '');
+    const destination = kind === 'external_transfer' ? destinationBank() : bankFromAccountName(target?.name ?? '');
     const defaultFee = bankTransfer ? defaultBankTransferFee(origin, destination, method) : null;
     const fillFee = (amount: number, message: string) => {
       fee.value = amount.toLocaleString('id-ID');
@@ -538,7 +518,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
     } catch { /* Transaction entry still works if the lookup fails. */ }
     finally { if (current === revision) feeLookup = false; }
   };
-  for (const id of ['#f-kind', '#f-acc', '#f-to', '#f-origin-bank', '#f-origin-custom-bank', '#f-destination-bank', '#f-destination-custom-bank', '#f-transfer-method']) {
+  for (const id of ['#f-kind', '#f-acc', '#f-to', '#f-destination-bank', '#f-destination-custom-bank', '#f-transfer-method']) {
     body.querySelector(id)!.addEventListener('change', () => void syncFee());
   }
   void syncFee();
@@ -597,7 +577,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
   wireCatOptions(body);
   wireTxAccounts(body, accounts);
   wireTxNotes(body);
-  const destinationBank = wireBankPicker(body, 'destination');
+  const destinationBank = wireDestinationBank(body);
   const dateField = body.querySelector<HTMLInputElement>('#f-date')!;
   if (kind === 'purchase') body.querySelector<HTMLInputElement>('#f-amount')!.readOnly = true;
   const originalDate = dateField.value;

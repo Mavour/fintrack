@@ -26,6 +26,12 @@ export function normalizeDestinationBank(value: string): string {
   return commonDestinationBanks.find(bank => bank.toLowerCase() === key) ?? name;
 }
 
+export function bankFromAccountName(name: string): string {
+  const words = ' ' + name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const matches = commonDestinationBanks.filter(bank => words.includes(' ' + bank.toLowerCase() + ' '));
+  return matches.length === 1 ? matches[0] : '';
+}
+
 export function defaultBankTransferFee(origin: string, destination: string, method: string): number | null {
   if (!origin || !destination) return null;
   if (normalizeDestinationBank(origin).toLowerCase() === normalizeDestinationBank(destination).toLowerCase()) return 0;

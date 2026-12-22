@@ -1,4 +1,4 @@
-import { defaultBankTransferFee } from '../src/shared/cashTransfer.js';
+import { bankFromAccountName, defaultBankTransferFee } from '../src/shared/cashTransfer.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
@@ -42,6 +42,7 @@ describe('cash withdrawal and deposit', () => {
     const body = { kind: 'external_transfer', account_id: bank, amount_idr: 75_000 };
     const submit = (note: string) => app.inject({ method: 'POST', url: '/api/transactions', payload: { ...body, note } });
     expect((await submit('  ')).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/transactions', payload: { ...body, account_id: cash, note: 'Rani' } })).statusCode).toBe(400);
     const result = await submit('  Rani  ');
     expect(result.statusCode).toBe(201);
     expect(result.json()).toMatchObject({ kind: 'expense', note: 'Rani', category: 'Transfer ke Orang Lain', to_account_id: null });
@@ -104,7 +105,8 @@ describe('cash withdrawal and deposit', () => {
     createTransaction(db, { ...base, fee_idr: 6_500 });
     createTransaction(db, { ...base, transfer_method: 'BI-FAST', fee_idr: 2_500 });
     createTransaction(db, { ...base, destination_bank: 'BNI', fee_idr: 1_000 });
-    createTransaction(db, { ...base, account_id: cash, fee_idr: 500 });
+    const otherBank = createAccount(db, { name: 'Bank lain', type: 'bank', balance_idr: 50_000 }).id;
+    createTransaction(db, { ...base, account_id: otherBank, fee_idr: 500 });
     createTransaction(db, { ...base, destination_bank: '', transfer_method: '', fee_idr: 100 });
     const lookup = async (method = 'transfer online', destination = 'bca', account = bank) => {
       const query = new URLSearchParams({ kind: 'external_transfer', account_id: String(account), destination_bank: destination, transfer_method: method });
@@ -114,7 +116,7 @@ describe('cash withdrawal and deposit', () => {
     expect(await lookup('BI-FAST')).toEqual({ fee_idr: 2_500 });
     expect(await lookup('RTGS')).toEqual({ fee_idr: null });
     expect(await lookup('transfer online', 'bri')).toEqual({ fee_idr: null });
-    expect(await lookup('transfer online', 'bca', cash)).toEqual({ fee_idr: 500 });
+    expect(await lookup('transfer online', 'bca', otherBank)).toEqual({ fee_idr: 500 });
     const latest = createTransaction(db, { ...base, fee_idr: 0 });
     expect(await lookup()).toEqual({ fee_idr: 0 });
     updateTransaction(db, latest.id, { fee_idr: 7_000 });
@@ -203,6 +205,9 @@ describe('default bank transfer fees', () => {
     expect(defaultBankTransferFee('BNI', 'BRI', 'BI-FAST')).toBe(2500);
     expect(defaultBankTransferFee('BNI', 'BRI', '')).toBeNull();
     expect(defaultBankTransferFee('', 'BRI', 'BI-FAST')).toBeNull();
+    expect(bankFromAccountName('Rekening BCA - gaji')).toBe('BCA');
+    expect(bankFromAccountName('Rekening gaji')).toBe('');
+    expect(bankFromAccountName('CIMB Niaga / BCA')).toBe('');
   });
 });
 
