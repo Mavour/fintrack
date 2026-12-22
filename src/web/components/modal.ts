@@ -1,7 +1,7 @@
 import { icons } from './icons.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { api } from '../lib/api.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee } from '../../shared/cashTransfer.js';
 import { wireNumericInputs } from '../lib/numericInput.js';
 import { toWitaInput, fromWitaInput } from '../../shared/time.js';
 
@@ -220,7 +220,7 @@ export function wireTxNotes(body: HTMLElement): void {
   async function refresh(): Promise<void> {
     const type = kind.value;
     suggestions.hidden = true;
-    if (dismissed || (type !== 'expense' && type !== 'income')) return;
+    if (dismissed || (type !== 'expense' && type !== 'income' && type !== 'external_transfer')) return;
     let load = recent.get(type);
     if (!load) {
       load = api.get(`/api/transactions/notes?kind=${type}`) as Promise<string[]>;
@@ -270,6 +270,7 @@ export function wireTxNotes(body: HTMLElement): void {
     field.querySelector('label')!.textContent = external ? 'Nama penerima' : 'Catatan';
     input.placeholder = external ? 'Nama orang yang menerima transfer' : 'cth. Kopi';
     input.required = external;
+    suggestions.setAttribute('aria-label', external ? 'Saran penerima' : 'Saran catatan');
     suggestions.hidden = true;
   };
   syncLabel();
@@ -306,6 +307,7 @@ export function readOccurredAt(body: HTMLElement): string {
 
 export interface TxFormInit {
   amount_idr?: number | null;
+  fee_idr?: number;
   account_id?: number | null;
   to_account_id?: number | null;
   category?: string | null;
@@ -353,6 +355,12 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
   fields.push(
     `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" data-number inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
   );
+
+  fields.push(`<div id="f-fee-wrap"${supportsAdminFee(kind) ? '' : ' hidden'}>
+    <label for="f-fee">Biaya admin (Rp, opsional)</label>
+    <input id="f-fee" data-number inputmode="numeric" value="${init?.fee_idr || ''}" placeholder="0" aria-describedby="f-fee-hint" />
+    <small id="f-fee-hint" class="muted">Isi sesuai biaya yang dikenakan. Tarif bisa berbeda menurut bank dan metode transfer.</small>
+  </div>`);
 
   if (init?.lockAccounts) {
     fields.push(

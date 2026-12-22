@@ -260,3 +260,8 @@ CREATE TABLE IF NOT EXISTS kpr_profile (
   revision INTEGER NOT NULL,
   profile_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS transaction_admin_fees (
+  parent_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+  expense_id INTEGER NOT NULL UNIQUE REFERENCES transactions(id) ON DELETE CASCADE,
+  CHECK (parent_id != expense_id)
+);

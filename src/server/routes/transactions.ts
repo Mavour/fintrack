@@ -29,7 +29,7 @@ export function registerTransactionRoutes(app: FastifyInstance, db: Database.Dat
   app.get('/api/transactions/categories', async () => listTransactionCategories(db));
 
   app.get('/api/transactions/notes', async (req) => {
-    const { kind } = z.object({ kind: z.enum(['expense', 'income']) }).parse(req.query);
+    const { kind } = z.object({ kind: z.enum(['expense', 'income', 'external_transfer']) }).parse(req.query);
     return listRecentTransactionNotes(db, kind);
   });
 

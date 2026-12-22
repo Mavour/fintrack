@@ -11,3 +11,8 @@ export const cashTransferKinds = ['withdrawal', 'deposit', 'wallet_topup', 'wall
 export function cashTransferKind(kind: string, category?: string): keyof typeof cashTransfers | undefined {
   return cashTransferKinds.find((key) => kind === key || (kind === 'transfer' && category === cashTransfers[key].category));
 }
+
+export function supportsAdminFee(kind: string, category?: string): boolean {
+  return kind === 'external_transfer' || kind === 'transfer' || Boolean(cashTransferKind(kind))
+    || (kind === 'expense' && category === externalTransferCategory);
+}

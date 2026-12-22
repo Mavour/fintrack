@@ -4,7 +4,7 @@ import { formatIdr } from '../src/web/lib/format.js';
 
 const mocks = vi.hoisted(() => ({ desktop: true, get: vi.fn() }));
 vi.mock('../src/web/lib/api.js', () => ({ api: { get: mocks.get } }));
-vi.mock('../src/web/lib/state.js', () => ({ isDesktop: () => mocks.desktop, isPrivat: () => false }));
+vi.mock('../src/web/lib/state.js', () => ({ isDesktop: () => mocks.desktop, isPrivat: () => false, togglePrivat: vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('portfolio crypto totals in the UI', () => {
@@ -32,7 +32,7 @@ describe('portfolio crypto totals in the UI', () => {
       throw new Error(`Unexpected route: ${url}`);
     });
     vi.stubGlobal('document', { getElementById: () => ({ onclick: null }) });
-    const root = { innerHTML: '', querySelectorAll: () => [] } as unknown as HTMLElement;
+    const root = { innerHTML: '', querySelector: () => ({ onclick: null }), querySelectorAll: () => [] } as unknown as HTMLElement;
     await renderPortfolio(root);
     expect(root.innerHTML).toMatch(new RegExp(`Tinggi \\(Crypto\\)[\\s\\S]*?<strong>${formatIdr(3000)}</strong>`));
     expect(root.innerHTML).toContain('Total aset kripto');

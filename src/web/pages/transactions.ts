@@ -3,7 +3,7 @@ import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee } from '../../shared/cashTransfer.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal, txForm, wireCatOptions, wireTxAccounts, wireTxNotes, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
@@ -12,6 +12,8 @@ import { isDesktop, isPrivat } from '../lib/state.js';
 interface Tx {
   id: number; kind: string; amount_idr: number; account_id: number | null;
   to_account_id: number | null; category: string; note: string; occurred_at: string;
+  fee_idr?: number;
+  fee_parent_id?: number | null;
   investment_symbol?: string | null;
   investment_asset_key?: string | null;
 }
@@ -380,7 +382,7 @@ function txTable(txs: Tx[], accName: Map<number, string>): string {
       <td>${transactionNote(t) || '—'}${t.kind === 'transfer' ? `<div class="muted">→ ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}</div>` : ''}</td>
       <td>${escHtml(t.category)}</td><td>${escHtml(accName.get(t.account_id ?? -1) ?? '—')}</td>
       <td style="text-align:right" class="${t.kind === 'expense' && !t.investment_symbol ? 'neg' : t.kind === 'income' ? 'pos' : ''}"><strong>${transactionAmount(t)}</strong></td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px">Ubah</button> <button class="btn-ghost" data-del="${t.id}" style="min-height:40px">Hapus</button></td></tr>`,
+      <td style="text-align:right;white-space:nowrap">${t.fee_parent_id ? '<span class="muted">Ikut transaksi asal</span>' : `<button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px">Ubah</button> <button class="btn-ghost" data-del="${t.id}" style="min-height:40px">Hapus</button>`}</td></tr>`,
     )
     .join('')}</tbody></table>`;
 }
@@ -395,7 +397,7 @@ function txCards(txs: Tx[], accName: Map<number, string>): string {
       <div class="row"><span class="avatar" style="width:38px;height:38px;font-size:15px;background:${avatarBg}">${avatarSign}</span>
       <div><strong>${escHtml(t.category)}</strong><div class="muted">${transactionNote(t)}${t.kind === 'transfer' ? ` → ${escHtml(accName.get(t.to_account_id ?? -1) ?? '')}` : ''} • ${escHtml(accName.get(t.account_id ?? -1) ?? '')} • ${escHtml(fmtTransactionDate(t.occurred_at))}</div></div></div>
       <div style="text-align:right"><div class="${amtCls}"><strong>${transactionAmount(t)}</strong></div>
-      <div class="row" style="gap:6px;justify-content:flex-end;margin-top:4px"><button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Ubah</button><button class="btn-ghost" data-del="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Hapus</button></div></div></div>`;
+      <div class="row" style="gap:6px;justify-content:flex-end;margin-top:4px">${t.fee_parent_id ? '<span class="muted">Ikut transaksi asal</span>' : `<button class="btn-ghost" data-edit-id="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Ubah</button><button class="btn-ghost" data-del="${t.id}" style="min-height:40px;font-size:12px;padding:4px 10px">Hapus</button>`}</div></div></div>`;
     })
     .join('');
 }
@@ -427,6 +429,10 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   asset.onchange = () => { custom.hidden = Boolean(asset.value); };
   assetType.onchange = fillAssets;
   type.addEventListener('change', () => { fields.hidden = type.value !== 'purchase'; });
+  const feeWrap = body.querySelector<HTMLElement>('#f-fee-wrap')!;
+  const syncFee = () => { feeWrap.hidden = !supportsAdminFee(type.value); };
+  type.addEventListener('change', syncFee);
+  syncFee();
   fields.hidden = type.value !== 'purchase';
   fillAssets();
   void api.get('/api/portfolio/purchase-options').then(data => { options = data as typeof options; fillAssets(); }).catch(() => {});
@@ -442,6 +448,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
         ...(kind === 'purchase' ? { type: assetType.value, symbol: asset.value || custom.value.trim(), name: options.find(a => a.type === assetType.value && a.symbol === asset.value)?.name || custom.value.trim(), qty: readDecimal(fields.querySelector('#p-qty')!) } : {}),
         kind,
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
+        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!) } : {}),
         account_id: Number(v('#f-acc')),
         ...(kind === 'transfer' || cashTransferKind(kind) ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || 'Lainnya',
@@ -461,6 +468,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
 function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
   const init: TxFormInit = {
     amount_idr: tx.amount_idr,
+    fee_idr: tx.fee_idr,
     account_id: tx.account_id,
     to_account_id: tx.to_account_id,
     category: tx.category,
@@ -485,6 +493,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     try {
       const saved = await api.patch(`/api/transactions/${tx.id}`, {
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
+        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!) } : {}),
         account_id: Number(v('#f-acc')),
         ...(tx.kind === 'transfer' ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || tx.category,

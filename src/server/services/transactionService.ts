@@ -4,7 +4,7 @@ import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
 import { getAssetBySymbol, upsertAsset, listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee } from '../../shared/cashTransfer.js';
 import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
 
 export const TxKindSchema = z.enum(['expense', 'income', 'transfer']);
@@ -29,14 +29,16 @@ export function listTransactionCategories(db: Database.Database): Record<'expens
   return result;
 }
 
-export function listRecentTransactionNotes(db: Database.Database, kind: 'expense' | 'income'): string[] {
+export function listRecentTransactionNotes(db: Database.Database, kind: 'expense' | 'income' | 'external_transfer'): string[] {
   return db.prepare(`
     SELECT trim(note) FROM transactions WHERE kind = ?
+      AND (category = ?) = ?
+      AND id NOT IN (SELECT expense_id FROM transaction_admin_fees)
       AND length(trim(note)) BETWEEN 1 AND 500
       AND id NOT IN (SELECT transaction_id FROM investment_withdrawals)
     GROUP BY trim(note) COLLATE NOCASE
     ORDER BY MAX(id) DESC LIMIT 80
-  `).pluck().all(kind) as string[];
+  `).pluck().all(kind === 'external_transfer' ? 'expense' : kind, externalTransferCategory, Number(kind === 'external_transfer')) as string[];
 }
 
 function requireTransferRecipient(kind: TxKind, category: string, note: string): string {
@@ -60,8 +62,11 @@ const OccurredAtSchema = z.string().transform((value, ctx) => {
   return z.NEVER;
 });
 
+const AdminFeeSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
+
 export const CreateTxSchema = z.object({
   kind: z.enum(['expense', 'income', 'transfer', 'external_transfer', ...cashTransferKinds]),
+  fee_idr: AdminFeeSchema,
   amount_idr: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   account_id: z.number().int().positive(),
   to_account_id: z.number().int().positive().nullable().optional(),
@@ -124,6 +129,7 @@ export const InvestmentWithdrawalSchema = z.discriminatedUnion('source', [
 ]);
 
 export const UpdateTxSchema = z.object({
+  fee_idr: AdminFeeSchema,
   category: z.string().min(1).max(60).optional(),
   note: z.string().max(500).optional(),
   occurred_at: OccurredAtSchema.optional(),
@@ -143,13 +149,19 @@ export interface Tx {
   note: string;
   occurred_at: string;
   created_at: string;
+  fee_idr: number;
+  fee_parent_id: number | null;
   investment_symbol: string | null;
   investment_asset_key: string | null;
 }
 
 const selectTransactions = `SELECT transactions.*, investment_withdrawals.symbol AS investment_symbol,
-  investment_withdrawals.wallet_asset_key AS investment_asset_key
-  FROM transactions LEFT JOIN investment_withdrawals ON transaction_id = transactions.id`;
+  investment_withdrawals.wallet_asset_key AS investment_asset_key,
+  COALESCE((SELECT amount_idr FROM transactions fee WHERE fee.id = admin_fee.expense_id), 0) AS fee_idr,
+  fee_link.parent_id AS fee_parent_id
+  FROM transactions LEFT JOIN investment_withdrawals ON transaction_id = transactions.id
+  LEFT JOIN transaction_admin_fees admin_fee ON admin_fee.parent_id = transactions.id
+  LEFT JOIN transaction_admin_fees fee_link ON fee_link.expense_id = transactions.id`;
 
 function getBalance(db: Database.Database, id: number): number {
   const row = db.prepare('SELECT balance_idr FROM accounts WHERE id = ?').get(id) as
@@ -165,7 +177,7 @@ function validateBalance(balance: number): void {
     throw Object.assign(new Error('Balance exceeds safe integer limit'), { statusCode: 400 });
 }
 
-type TxEffect = Pick<Tx, 'kind' | 'amount_idr' | 'account_id' | 'to_account_id'>;
+type TxEffect = Pick<Tx, 'kind' | 'amount_idr' | 'account_id' | 'to_account_id'> & { fee_idr?: number };
 
 /** Validate the net adjustment so an edit only needs funds to cover the difference. */
 function adjustBalances(
@@ -178,6 +190,7 @@ function adjustBalances(
   const collect = (tx: TxEffect, sign: bigint) => {
     const amount = BigInt(tx.amount_idr) * sign;
     add(tx.account_id!, tx.kind === 'income' ? amount : -amount);
+    if (tx.fee_idr) add(tx.account_id!, -BigInt(tx.fee_idr) * sign);
     if (tx.kind === 'transfer') add(tx.to_account_id!, amount);
   };
   if (before) collect(before, -1n);
@@ -224,6 +237,35 @@ function requireCashTransferAccount(db: Database.Database, id: number, type: (ty
   }
 }
 
+function validateAdminFee(kind: TxKind, category: string, fee: number): void {
+  if (fee && !supportsAdminFee(kind, category))
+    throw Object.assign(new Error('Biaya admin hanya tersedia untuk transfer'), { statusCode: 400 });
+}
+
+function requireParentTransaction(tx: Tx): void {
+  if (tx.fee_parent_id !== null)
+    throw Object.assign(new Error('Ubah atau hapus biaya admin melalui transaksi asalnya'), { statusCode: 400 });
+}
+
+/** Balance adjustments are applied together with the parent transaction. */
+function saveAdminFee(db: Database.Database, id: number, tx: {
+  fee_idr?: number; account_id: number | null; occurred_at: string; category: string;
+}): void {
+  const existing = db.prepare('SELECT expense_id FROM transaction_admin_fees WHERE parent_id = ?').pluck().get(id);
+  const note = `Biaya admin · ${tx.category}`;
+  if (existing && !tx.fee_idr) {
+    db.prepare('DELETE FROM transaction_admin_fees WHERE parent_id = ?').run(id);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(existing);
+  } else if (existing) {
+    db.prepare('UPDATE transactions SET amount_idr = ?, account_id = ?, occurred_at = ?, note = ? WHERE id = ?')
+      .run(tx.fee_idr, tx.account_id, tx.occurred_at, note, existing);
+  } else if (tx.fee_idr) {
+    const expense = db.prepare("INSERT INTO transactions (kind, amount_idr, account_id, category, note, occurred_at) VALUES ('expense', ?, ?, 'Biaya Admin', ?, ?)")
+      .run(tx.fee_idr, tx.account_id, note, tx.occurred_at);
+    db.prepare('INSERT INTO transaction_admin_fees (parent_id, expense_id) VALUES (?, ?)').run(id, expense.lastInsertRowid);
+  }
+}
+
 export function createTransaction(db: Database.Database, input: CreateTxInput, audit = true): Tx {
   const request = CreateTxSchema.parse(input);
   const cashKind = cashTransferKind(request.kind, request.category);
@@ -233,6 +275,7 @@ export function createTransaction(db: Database.Database, input: CreateTxInput, a
     : request.kind === 'external_transfer' ? externalTransferCategory : request.category;
   const parsed = { ...request, kind, category, note: requireTransferRecipient(kind, category, request.note) };
   validateShape(parsed);
+  validateAdminFee(kind, category, parsed.fee_idr ?? 0);
   const occurred = parsed.occurred_at ?? new Date().toISOString();
   const insert = () =>
     db
@@ -260,7 +303,9 @@ export function createTransaction(db: Database.Database, input: CreateTxInput, a
     const ids = [parsed.account_id, parsed.to_account_id];
     const before = audit ? snapshotBalances(db, ...ids) : [];
     adjustBalances(db, undefined, { ...parsed, to_account_id: parsed.to_account_id ?? null });
-    const tx = getTransaction(db, Number(insert().lastInsertRowid))!;
+    const id = Number(insert().lastInsertRowid);
+    if (parsed.fee_idr) saveAdminFee(db, id, { ...parsed, occurred_at: occurred });
+    const tx = getTransaction(db, id)!;
     if (audit) recordFinanceChange(db, 'create', tx.id, { accounts: before }, { tx, accounts: snapshotBalances(db, ...ids) });
     return tx;
   });
@@ -322,10 +367,12 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
   const atomic = db.transaction(() => {
     const existing = getTransaction(db, id);
     if (!existing) throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
+    requireParentTransaction(existing);
     const previousCashKind = cashTransferKind(existing.kind, existing.category);
     const next = {
       ...existing,
       amount_idr: parsed.amount_idr ?? existing.amount_idr,
+      fee_idr: parsed.fee_idr ?? existing.fee_idr,
       account_id: parsed.account_id ?? existing.account_id,
       to_account_id: parsed.to_account_id === undefined ? existing.to_account_id : parsed.to_account_id,
       category: previousCashKind || existing.investment_symbol || (existing.kind === 'expense' && existing.category === externalTransferCategory) ? existing.category : parsed.category ?? existing.category,
@@ -334,6 +381,7 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
     };
     if (existing.investment_symbol && existing.kind === 'expense' && existing.amount_idr !== next.amount_idr)
       throw Object.assign(new Error('Hapus dan catat ulang untuk mengubah nominal investasi'), { statusCode: 400 });
+    validateAdminFee(next.kind, next.category, next.fee_idr);
     next.note = requireTransferRecipient(next.kind, next.category, next.note);
     validateShape(next);
     const cashKind = cashTransferKind(next.kind, next.category);
@@ -357,6 +405,7 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       next.note, next.occurred_at,
       id,
     );
+    if (next.fee_idr || existing.fee_idr) saveAdminFee(db, id, next);
     const updated = getTransaction(db, id)!;
     recordFinanceChange(db, 'update', id, before, { tx: updated, accounts: snapshotBalances(db, ...ids) });
     return updated;
@@ -368,6 +417,7 @@ export function deleteTransaction(db: Database.Database, id: number): void {
   const atomic = db.transaction(() => {
     const existing = getTransaction(db, id);
     if (!existing) throw Object.assign(new Error('Transaction not found'), { statusCode: 404 });
+    requireParentTransaction(existing);
     const ids = [existing.account_id, existing.to_account_id];
     const before = { tx: existing, accounts: snapshotBalances(db, ...ids) };
     adjustBalances(db, existing);
@@ -383,6 +433,7 @@ export function deleteTransaction(db: Database.Database, id: number): void {
         refreshAverageCost(db, asset.symbol);
       } else if (withdrawn) restoreWithdrawnAsset(db, withdrawn);
     }
+    if (existing.fee_idr) saveAdminFee(db, id, { ...existing, fee_idr: 0 });
     db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
     recordFinanceChange(db, 'delete', id, before, { accounts: snapshotBalances(db, ...ids) });
   });

@@ -68,6 +68,46 @@ describe('cash withdrawal and deposit', () => {
     expect(balances()).toEqual([{ balance_idr: 900_000 }, { balance_idr: 50_000 }, { balance_idr: 100_000 }]);
   });
 
+  it('stores admin fees separately and keeps edits and reversals atomic', async () => {
+    const wallet = createAccount(db, { name: 'Wallet', type: 'e_wallet', balance_idr: 0 }).id;
+    const payload = { kind: 'wallet_topup', account_id: bank, to_account_id: wallet, amount_idr: 100_000, fee_idr: 2_500 };
+    const post = (body: object) => app.inject({ method: 'POST', url: '/api/transactions', payload: body });
+    expect((await post({ ...payload, amount_idr: 1_000_000 })).statusCode).toBe(400);
+    expect((await post({ ...payload, fee_idr: -1 })).statusCode).toBe(400);
+    expect(db.prepare('SELECT count(*) FROM transactions').pluck().get()).toBe(0);
+
+    const response = await post(payload);
+    expect(response.statusCode).toBe(201);
+    const tx = response.json();
+    const children = () => db.prepare("SELECT id, amount_idr, account_id, occurred_at FROM transactions WHERE category = 'Biaya Admin'").all();
+    expect(tx.fee_idr).toBe(2_500);
+    expect(children()).toEqual([expect.objectContaining({ amount_idr: 2_500, account_id: bank })]);
+    expect(getDashboard(db)).toMatchObject({ income_this_month_idr: 0, expense_this_month_idr: 2_500 });
+    expect(balances()).toEqual([{ balance_idr: 897_500 }, { balance_idr: 50_000 }, { balance_idr: 100_000 }]);
+    const child = children()[0] as { id: number };
+    expect(() => deleteTransaction(db, child.id)).toThrow(/transaksi asalnya/);
+    expect(() => updateTransaction(db, child.id, { amount_idr: 1 })).toThrow(/transaksi asalnya/);
+    updateTransaction(db, tx.id, { fee_idr: 1_000, occurred_at: '2026-01-06T12:00:00Z' });
+    expect(children()).toEqual([expect.objectContaining({ id: child.id, amount_idr: 1_000, occurred_at: '2026-01-06T12:00:00.000Z' })]);
+    updateTransaction(db, tx.id, { fee_idr: 0 });
+    expect(children()).toEqual([]);
+    updateTransaction(db, tx.id, { fee_idr: 500 });
+    deleteTransaction(db, tx.id);
+    expect(children()).toEqual([]);
+    expect(balances()).toEqual([{ balance_idr: 1_000_000 }, { balance_idr: 50_000 }, { balance_idr: 0 }]);
+  });
+
+  it('suggests distinct previous recipients without mixing in ordinary expense notes', async () => {
+    for (const note of ['Rani', 'rani', 'Adi']) {
+      createTransaction(db, { kind: 'external_transfer', amount_idr: 1000, account_id: bank, note, category: 'Lainnya', fee_idr: 500 });
+    }
+    createTransaction(db, { kind: 'expense', amount_idr: 1000, account_id: bank, category: 'Makanan', note: 'Kopi' });
+    const recipients = (await app.inject('/api/transactions/notes?kind=external_transfer')).json();
+    expect(recipients.map((name: string) => name.toLowerCase())).toEqual(['adi', 'rani']);
+    expect((await app.inject('/api/transactions/notes?kind=expense')).json()).toEqual(['Kopi']);
+    expect(getDashboard(db).expense_this_month_idr).toBe(5_500);
+  });
+
   it('corrects both balances when edited and restores both when deleted', () => {
     const tx = createTransaction(db, withdrawal());
     updateTransaction(db, tx.id, { amount_idr: 300_000 });
