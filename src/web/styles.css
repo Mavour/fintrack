@@ -1226,10 +1226,14 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .kpr-sim-link:hover, .kpr-sim-link:focus-visible { border-color: var(--primary); text-decoration: none; }
 
 .kpr-simulator #sim { width: 100%; gap: 16px; }
-.kpr-simulator fieldset { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 18px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.accounts-list-card + .accounts-wallet-card { margin-top: 16px; }
+.kpr-simulator fieldset { min-inline-size: 0; max-inline-size: 100%; margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.sim-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; min-width: 0; }
 .kpr-simulator legend { padding: 0 5px; font-weight: 700; }
 .kpr-simulator label { min-width: 0; color: var(--muted); }
-.kpr-simulator :is(input,select) { width: 100%; min-width: 0; margin: 0; }
+.kpr-simulator :is(input,select) { display: block; width: 100%; min-width: 0; max-width: 100%; margin: 0; }
+.kpr-simulator input[type="month"] { appearance: none; text-align: start; }
+.kpr-simulator input[type="month"]::-webkit-date-and-time-value { min-width: 0; text-align: start; }
 .kpr-simulator form button { justify-self: start; }
 .kpr-simulator #results:not(:empty) { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 20px; }
 .sim-impact, .sim-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 10px 0; }
@@ -1241,7 +1245,7 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .sim-comparison dt { color: var(--muted); }
 .sim-comparison dd { font-weight: 650; margin: 0; }
 @media (max-width: 600px) {
-  .kpr-simulator fieldset, .sim-comparison { grid-template-columns: minmax(0,1fr); }
+  .sim-fields, .sim-comparison { grid-template-columns: minmax(0,1fr); }
   .sim-impact { grid-template-columns: 1fr; }
   .kpr-simulator form button { width: 100%; }
   .kpr-page details, .kpr-page label, .kpr-page input { min-width: 0; max-width: 100%; }

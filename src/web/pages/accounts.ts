@@ -100,7 +100,7 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
     <div class="between"><div><span class="eyebrow">Total Kas</span><div class="big-num" style="font-size:26px">${isPrivat() ? '••••••' : formatIdr(total)}</div></div>
     <button class="btn-primary" id="btn-add">+ Akun</button></div>
   </div>
-  <div class="card"><strong>Daftar Akun</strong>
+  <div class="card accounts-list-card"><strong>Daftar Akun</strong>
     <div class="acc-list">
     ${accounts.map((a) => `
       <div class="acc-item between">
@@ -109,8 +109,9 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
         <div style="font-weight:800">${isPrivat() ? '••••••' : formatIdr(a.balance_idr)}</div></div></div>
         <button class="btn-ghost" data-edit="${a.id}">Ubah</button>
       </div>`).join('') || '<div class="empty">Belum ada akun. Tambahkan BCA / GoPay / Tunai.</div>'}
+    </div>
   </div>
-  <div class="card"><div class="between"><strong>Wallet (read-only)</strong><button class="btn-primary" id="btn-wadd" style="min-height:40px">+ Wallet</button></div>
+  <div class="card accounts-wallet-card"><div class="between"><strong>Wallet (read-only)</strong><button class="btn-primary" id="btn-wadd" style="min-height:40px">+ Wallet</button></div>
     <div class="muted" style="margin-top:4px">Hanya alamat publik. Tanpa private key / seed phrase / koneksi wallet.</div>
     ${debankLine}
     <div class="acc-list">

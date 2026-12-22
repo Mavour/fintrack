@@ -120,13 +120,13 @@ export async function renderKpr(el: HTMLElement, route: string) {
     <section class="card kpr-simulator"><h2>Simulasi KPR</h2>${
       p && row
         ? `<p class="muted">Bandingkan waktu lunas dan biaya bunga dengan atau tanpa pembayaran ekstra.</p>
-    <form id="sim"><fieldset><legend>Anggaran &amp; periode</legend>${input('start', 'Bulan acuan sebelum cicilan', selected, 'month')}
+    <form id="sim"><fieldset><legend>Anggaran &amp; periode</legend><div class="sim-fields">${input('start', 'Bulan acuan sebelum cicilan', selected, 'month')}
     ${input('budget', 'Dana tersedia per bulan termasuk cicilan (Rp)', undefined, 'number')}
-    </fieldset><fieldset><legend>Pembayaran ekstra</legend>${input('extra', 'Ekstra pokok per pembayaran (Rp)', 0, 'number')}${input('every', 'Frekuensi dalam bulan (0 = satu kali)', p.frequency, 'number')}
+    </div></fieldset><fieldset><legend>Pembayaran ekstra</legend><div class="sim-fields">${input('extra', 'Ekstra pokok per pembayaran (Rp)', 0, 'number')}${input('every', 'Frekuensi dalam bulan (0 = satu kali)', p.frequency, 'number')}
     ${input('target', 'Target lunas opsional (hitung ekstra rutin)', null, 'month', true)}
-    ${select('mode', 'Mode simulasi', modes, p.mode)}</fieldset><details class="sim-assumptions"><summary>Asumsi bunga dan penalti</summary><fieldset><legend>Tarif simulasi</legend>${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'decimal', true)}
+    ${select('mode', 'Mode simulasi', modes, p.mode)}</div></fieldset><details class="sim-assumptions"><summary>Asumsi bunga dan penalti</summary><fieldset><legend>Tarif simulasi</legend><div class="sim-fields">${input('floating', 'Skenario bunga floating tahunan (%), opsional', null, 'decimal', true)}
     ${input('fixedFee', 'Penalti fixed (%)', p.fixedFee, 'decimal')}${input('floatFee', 'Penalti floating (%)', p.floatFee, 'decimal')}
-    </fieldset><p>Ekstra dibayar setelah cicilan reguler. Pada mode kurangi tenor, cicilan dihitung ulang saat bunga berubah berdasarkan sisa tenor kontrak.</p></details><button class="btn-primary">Bandingkan</button></form><div id="results" aria-live="polite"></div>`
+    </div></fieldset><p>Ekstra dibayar setelah cicilan reguler. Pada mode kurangi tenor, cicilan dihitung ulang saat bunga berubah berdasarkan sisa tenor kontrak.</p></details><button class="btn-primary">Bandingkan</button></form><div id="results" aria-live="polite"></div>`
         : '<p>Isi profil pinjaman di ringkasan KPR untuk mulai simulasi.</p>'
     }</section>`
         : summary()

@@ -63,6 +63,18 @@ try {
   await page.getByRole('link', { name: 'Simulasi KPR' }).click();
   await page.getByRole('heading', {name:'Simulasi KPR',exact:true}).last().waitFor();
   assert.equal(await page.locator('#profile').count(), 0);
+  const assumptions = page.getByText('Asumsi bunga dan penalti', { exact: true });
+  await assumptions.click();
+  const fields = page.locator('#sim :is(input,select)');
+  assert.equal(await fields.count(), 9);
+  for (const field of await fields.all()) {
+    assert.equal(await field.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const group = el.closest('fieldset').getBoundingClientRect();
+      return box.width > 0 && box.left >= group.left && box.right <= group.right;
+    }), true);
+  }
+  await assumptions.click();
   await page.locator('#sim [name="budget"]').fill('5000000');
   assert.equal(await page.locator('#btn-record, #btn-privat').count(), 0);
   const extra = page.locator('#sim [name="extra"]');
@@ -83,6 +95,11 @@ try {
   await link.waitFor();
   assert.equal(await page.locator('[data-kpr]').count(), 0);
   assert.deepEqual(requests, ['GET','GET','GET']);
+  await page.locator('#bottomnav a[href="#/akun"]').click();
+  const walletCard = page.locator('.accounts-list-card + .accounts-wallet-card');
+  await walletCard.waitFor();
+  assert.ok(await walletCard.evaluate((el) =>
+    el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 12));
   assert.deepEqual(await dashboard(), before);
   console.log(
     'Passed: private importer, auth, dashboard isolation, mobile navigation and read-only simulation.',
