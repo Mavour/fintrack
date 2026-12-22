@@ -3,7 +3,7 @@ import { postFinance } from '../lib/financeRequests.js';
 import { formatIdr, formatCompactIdr, fmtTransactionDate } from '../lib/format.js';
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { parseTimestamp, toWitaInput, witaMonth } from '../../shared/time.js';
-import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory } from '../../shared/cashTransfer.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { openModal, txForm, wireCatOptions, wireTxAccounts, wireTxNotes, readOccurredAt, type TxFormInit, type TxAccountRef } from '../components/modal.js';
 import { icons } from '../components/icons.js';
@@ -43,7 +43,8 @@ const dayFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', weekday: '
 const weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 const transactionLabels: Record<string, string> = {
   expense: 'Pengeluaran', income: 'Pemasukan', transfer: 'Transfer',
-  withdrawal: cashTransfers.withdrawal.category, deposit: cashTransfers.deposit.category,
+  ...Object.fromEntries(cashTransferKinds.map(key => [key, cashTransfers[key].category])),
+  external_transfer: externalTransferCategory,
 };
 
 /** Dipanggil dari luar (mis. quick action di main) setelah transaksi dibuat agar cache tidak basi. */
@@ -467,7 +468,7 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     occurred_at: tx.occurred_at,
     lockKind: true,
   };
-  const kind = tx.investment_symbol ? (tx.kind === 'expense' ? 'purchase' : 'investment_withdrawal') : cashTransferKind(tx.kind, tx.category) ?? tx.kind;
+  const kind = tx.investment_symbol ? (tx.kind === 'expense' ? 'purchase' : 'investment_withdrawal') : tx.kind === 'expense' && tx.category === externalTransferCategory ? 'external_transfer' : cashTransferKind(tx.kind, tx.category) ?? tx.kind;
   const { close, el: body } = openModal(`Ubah Transaksi`, txForm(accounts, kind, init));
   wireCatOptions(body);
   wireTxAccounts(body, accounts);

@@ -37,6 +37,37 @@ describe('cash withdrawal and deposit', () => {
     expect(summary.expense_this_month_idr).toBe(0);
   });
 
+  it('records an external recipient and debits only the source account', async () => {
+    const body = { kind: 'external_transfer', account_id: bank, amount_idr: 75_000 };
+    const submit = (note: string) => app.inject({ method: 'POST', url: '/api/transactions', payload: { ...body, note } });
+    expect((await submit('  ')).statusCode).toBe(400);
+    const result = await submit('  Rani  ');
+    expect(result.statusCode).toBe(201);
+    expect(result.json()).toMatchObject({ kind: 'expense', note: 'Rani', category: 'Transfer ke Orang Lain', to_account_id: null });
+    expect(balances()).toEqual([{ balance_idr: 925_000 }, { balance_idr: 50_000 }]);
+    expect(getDashboard(db).expense_this_month_idr).toBe(75_000);
+    expect(updateTransaction(db, result.json().id, { note: 'Adi' }).note).toBe('Adi');
+    deleteTransaction(db, result.json().id);
+    expect(balances()).toEqual([{ balance_idr: 1_000_000 }, { balance_idr: 50_000 }]);
+  });
+
+  it('moves money from bank to wallet and wallet to cash without affecting cash flow', async () => {
+    const wallet = createAccount(db, { name: 'Wallet', type: 'e_wallet', balance_idr: 0 }).id;
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/api/transactions', payload });
+    const topup = { kind: 'wallet_topup', account_id: bank, to_account_id: wallet, amount_idr: 100_000 };
+    expect((await post({ ...topup, to_account_id: cash })).statusCode).toBe(400);
+    expect((await post(topup)).json()).toMatchObject({ kind: 'transfer', category: 'Top Up e-Wallet' });
+    const withdraw = { kind: 'wallet_withdrawal', account_id: wallet, to_account_id: cash, amount_idr: 40_000 };
+    expect((await post({ ...withdraw, amount_idr: 110_000 })).statusCode).toBe(400);
+    const result = await post(withdraw);
+    expect(result.statusCode).toBe(201);
+    expect(result.json()).toMatchObject({ kind: 'transfer', category: 'Tarik Tunai dari e-Wallet' });
+    expect(balances()).toEqual([{ balance_idr: 900_000 }, { balance_idr: 90_000 }, { balance_idr: 60_000 }]);
+    expect(getDashboard(db)).toMatchObject({ total_cash_idr: 1_050_000, income_this_month_idr: 0, expense_this_month_idr: 0 });
+    deleteTransaction(db, result.json().id);
+    expect(balances()).toEqual([{ balance_idr: 900_000 }, { balance_idr: 50_000 }, { balance_idr: 100_000 }]);
+  });
+
   it('corrects both balances when edited and restores both when deleted', () => {
     const tx = createTransaction(db, withdrawal());
     updateTransaction(db, tx.id, { amount_idr: 300_000 });

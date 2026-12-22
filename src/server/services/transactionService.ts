@@ -4,7 +4,7 @@ import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
 import { getAssetBySymbol, upsertAsset, listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
-import { cashTransferKind, cashTransfers } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory } from '../../shared/cashTransfer.js';
 import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
 
 export const TxKindSchema = z.enum(['expense', 'income', 'transfer']);
@@ -39,6 +39,12 @@ export function listRecentTransactionNotes(db: Database.Database, kind: 'expense
   `).pluck().all(kind) as string[];
 }
 
+function requireTransferRecipient(kind: TxKind, category: string, note: string): string {
+  if (kind !== 'expense' || category !== externalTransferCategory) return note;
+  if (!note.trim()) throw Object.assign(new Error('Isi nama penerima transfer'), { statusCode: 400 });
+  return note.trim();
+}
+
 export function createTransactionCategory(db: Database.Database, input: z.infer<typeof CreateCategorySchema>): { kind: 'expense' | 'income'; name: string } {
   const parsed = CreateCategorySchema.parse(input);
   db.prepare('INSERT INTO transaction_categories (kind, name) VALUES (?, ?) ON CONFLICT DO NOTHING')
@@ -55,7 +61,7 @@ const OccurredAtSchema = z.string().transform((value, ctx) => {
 });
 
 export const CreateTxSchema = z.object({
-  kind: z.enum(['expense', 'income', 'transfer', 'withdrawal', 'deposit']),
+  kind: z.enum(['expense', 'income', 'transfer', 'external_transfer', ...cashTransferKinds]),
   amount_idr: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   account_id: z.number().int().positive(),
   to_account_id: z.number().int().positive().nullable().optional(),
@@ -208,11 +214,12 @@ function requireActiveTxAccount(db: Database.Database, id: number): void {
   if (!account.is_active) throw Object.assign(new Error('Pilih akun yang aktif.'), { statusCode: 400 });
 }
 
-function requireCashTransferAccount(db: Database.Database, id: number, type: 'bank' | 'cash', kind: keyof typeof cashTransfers): void {
+function requireCashTransferAccount(db: Database.Database, id: number, type: (typeof cashTransfers)[keyof typeof cashTransfers]['from' | 'to'], kind: keyof typeof cashTransfers): void {
   const account = getAccount(db, id);
   if (account?.type !== type || !account.is_active) {
-    const message = kind === 'deposit' ? 'Setor tunai harus dari akun tunai aktif ke akun bank aktif'
-      : 'Tarik tunai harus dari akun bank aktif ke akun tunai aktif';
+    const labels = { bank: 'bank', cash: 'tunai', e_wallet: 'e-wallet' };
+    const { category, from, to } = cashTransfers[kind];
+    const message = `${category} harus dari akun ${labels[from]} aktif ke akun ${labels[to]} aktif`;
     throw Object.assign(new Error(message), { statusCode: 400 });
   }
 }
@@ -220,11 +227,11 @@ function requireCashTransferAccount(db: Database.Database, id: number, type: 'ba
 export function createTransaction(db: Database.Database, input: CreateTxInput, audit = true): Tx {
   const request = CreateTxSchema.parse(input);
   const cashKind = cashTransferKind(request.kind, request.category);
-  const parsed = {
-    ...request,
-    kind: request.kind === 'withdrawal' || request.kind === 'deposit' ? 'transfer' as const : request.kind,
-    category: cashKind ? cashTransfers[cashKind].category : request.category,
-  };
+  const kind: TxKind = request.kind === 'income' ? 'income'
+    : request.kind === 'transfer' || cashKind ? 'transfer' : 'expense';
+  const category = cashKind ? cashTransfers[cashKind].category
+    : request.kind === 'external_transfer' ? externalTransferCategory : request.category;
+  const parsed = { ...request, kind, category, note: requireTransferRecipient(kind, category, request.note) };
   validateShape(parsed);
   const occurred = parsed.occurred_at ?? new Date().toISOString();
   const insert = () =>
@@ -321,12 +328,13 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       amount_idr: parsed.amount_idr ?? existing.amount_idr,
       account_id: parsed.account_id ?? existing.account_id,
       to_account_id: parsed.to_account_id === undefined ? existing.to_account_id : parsed.to_account_id,
-      category: previousCashKind || existing.investment_symbol ? existing.category : parsed.category ?? existing.category,
+      category: previousCashKind || existing.investment_symbol || (existing.kind === 'expense' && existing.category === externalTransferCategory) ? existing.category : parsed.category ?? existing.category,
       note: parsed.note ?? existing.note,
       occurred_at: parsed.occurred_at ?? existing.occurred_at,
     };
     if (existing.investment_symbol && existing.kind === 'expense' && existing.amount_idr !== next.amount_idr)
       throw Object.assign(new Error('Hapus dan catat ulang untuk mengubah nominal investasi'), { statusCode: 400 });
+    next.note = requireTransferRecipient(next.kind, next.category, next.note);
     validateShape(next);
     const cashKind = cashTransferKind(next.kind, next.category);
     if (next.account_id !== existing.account_id || cashKind !== previousCashKind) {
