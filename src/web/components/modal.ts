@@ -110,26 +110,27 @@ export function wireTxAccounts(body: HTMLElement, accounts: TxAccountRef[]): voi
     const editing = kind.tagName === 'INPUT';
     const labels = { bank: 'bank', cash: 'tunai', e_wallet: 'e-wallet' };
     const external = kind.value === 'external_transfer';
+    const internal = kind.value === 'transfer';
     const sourceType = investment || external || kind.value === 'purchase' ? 'bank' : cashTransfer?.from;
-    const eligible = (field: HTMLSelectElement, type?: keyof typeof labels) => type
-      ? accounts.filter((a) => (a.type === type && a.is_active) || (editing && String(a.id) === field.value))
-      : accounts;
+    const eligible = (field: HTMLSelectElement, type?: keyof typeof labels) =>
+      accounts.filter(a => (a.is_active && (!type || a.type === type)) || (editing && String(a.id) === field.value));
     const sources = eligible(from, sourceType);
-    const destinations = eligible(to, cashTransfer?.to);
     fill(from, sources, sourceType ? `Belum ada akun ${labels[sourceType]} aktif` : 'Belum ada akun aktif');
-    fill(to, destinations, cashTransfer ? `Belum ada akun ${labels[cashTransfer.to]} aktif` : 'Belum ada akun aktif');
+    const destinations = eligible(to, cashTransfer?.to).filter(a => !internal || String(a.id) !== from.value);
+    fill(to, destinations, cashTransfer ? `Belum ada akun ${labels[cashTransfer.to]} aktif` : 'Belum ada akun tujuan lain yang aktif');
     toWrap.style.display = kind.value === 'transfer' || cashTransfer ? 'block' : 'none';
     body.querySelector('label[for="f-acc"]')!.textContent = cashTransfer ? `Dari akun ${labels[cashTransfer.from]}`
       : external ? 'Rekening asal' : investment ? 'Rekening tujuan' : kind.value === 'income' ? 'Masuk ke akun' : 'Dari akun';
     body.querySelector('label[for="f-to"]')!.textContent = cashTransfer ? `Masuk ke akun ${labels[cashTransfer.to]}` : 'Ke akun';
-    hint.hidden = !cashTransfer && !external;
-    const missing = Boolean(cashTransfer) && (!sources.length || !destinations.length);
+    const missing = (Boolean(cashTransfer) || internal) && (!sources.length || !destinations.length);
+    hint.hidden = !cashTransfer && !external && !missing;
     hint.textContent = external ? (sources.length ? '' : 'Tambahkan rekening bank aktif di menu Akun & Bank.') : missing
       ? 'Tambahkan akun asal dan tujuan yang aktif di menu Akun & Bank.'
-      : 'Saldo akun asal berkurang dan saldo akun tujuan bertambah. Total uang tetap sama.';
+      : 'Saldo akun asal berkurang dan saldo akun tujuan bertambah. Biaya admin, jika ada, dicatat terpisah sebagai pengeluaran.';
     save.disabled = missing || (external && !sources.length) || (kind.value === 'purchase' && !sources.length);
   };
   kind.addEventListener('change', sync);
+  from.addEventListener('change', () => { if (kind.value === 'transfer') sync(); });
   sync();
 }
 

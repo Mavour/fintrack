@@ -152,6 +152,15 @@ describe('cash withdrawal and deposit', () => {
     expect(getDashboard(db).expense_this_month_idr).toBe(5_500);
   });
 
+  it('rejects moving funds to the same account even with an admin fee', async () => {
+    const result = await app.inject({ method: 'POST', url: '/api/transactions', payload: {
+      kind: 'transfer', amount_idr: 10_000, account_id: bank, to_account_id: bank, fee_idr: 2_500,
+    } });
+    expect(result.statusCode).toBe(400);
+    expect(balances()).toEqual([{ balance_idr: 1_000_000 }, { balance_idr: 50_000 }]);
+    expect(db.prepare('SELECT count(*) FROM transactions').pluck().get()).toBe(0);
+  });
+
   it('corrects both balances when edited and restores both when deleted', () => {
     const tx = createTransaction(db, withdrawal());
     updateTransaction(db, tx.id, { amount_idr: 300_000 });
@@ -238,7 +247,7 @@ describe('withdrawal account choices', () => {
   it.each([true, false])('filters to active bank and cash accounts and handles missing cash (available=%s)', (hasCash) => {
     const nodes: Record<string, any> = {
       '#f-kind': { value: 'withdrawal', addEventListener() {} },
-      '#f-acc': { tagName: 'SELECT', value: '3', innerHTML: '' },
+      '#f-acc': { tagName: 'SELECT', value: '3', innerHTML: '', addEventListener() {} },
       '#f-to': { value: '1', innerHTML: '' },
       '#f-to-wrap': { style: {} }, '#f-withdrawal-hint': {}, '#f-save': {},
       'label[for="f-acc"]': {}, 'label[for="f-to"]': {},

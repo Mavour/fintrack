@@ -129,6 +129,7 @@ try {
   }
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
+    await page.waitForFunction((px) => matchMedia('(width: ' + px + 'px)').matches, width);
     await monitor.getByText('Di luar rentang').waitFor();
     const layout = await monitor.evaluate((panel) => {
       const [range, active, fees] = [...panel.querySelector('.dlmm-stats').children];

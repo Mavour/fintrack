@@ -169,10 +169,8 @@ try {
   assert.equal(await suggestions.getByRole('button', { name: 'Belanja QA', exact: true }).count(), 0);
   await dialog.getByRole('button', { name: 'Tutup' }).click();
 
-  await openTx('transfer', 'Transfer QA', '25000', '1', '1');
-  await checkDialog(() => dialog.locator('#f-save').click(), 'alert', /same account/i);
-  assert.equal(tx('Transfer QA'), undefined);
-  await dialog.locator('#f-to').selectOption('2');
+  await openTx('transfer', 'Transfer QA', '25000', '1', '2');
+  assert.equal(await dialog.locator('#f-to option[value="1"]').count(), 0);
   await save();
   assert.deepEqual([balance(1), balance(2)], [1122655, 275000]);
   await openTx('withdrawal', 'Tarik tunai QA', '50000', '1', '3');

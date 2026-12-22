@@ -468,6 +468,7 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   let feeEdited = false;
   let suggested = false;
   let feeLookup = false;
+  let previousFeeRoute: string | null = null;
   fee.addEventListener('input', () => {
     feeEdited = true;
     suggested = false;
@@ -487,11 +488,18 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
     if (suggested) fee.value = '';
     suggested = false;
     feeStatus.textContent = '';
-    if (feeWrap.hidden || feeEdited) return;
     const method = body.querySelector<HTMLSelectElement>('#f-transfer-method')!.value;
     const origin = bankFromAccountName(source?.name ?? '');
     const destination = kind === 'external_transfer' ? destinationBank() : bankFromAccountName(target?.name ?? '');
     const defaultFee = bankTransfer ? defaultBankTransferFee(origin, destination, method) : null;
+    const routeKnown = !feeWrap.hidden && Boolean(from && (kind === 'external_transfer' ? destination : to)) && (Boolean(method) || defaultFee === 0);
+    const feeRoute = routeKnown ? JSON.stringify([kind, from, kind === 'external_transfer' ? destination.toLowerCase() : to, method]) : null;
+    if (previousFeeRoute !== null && previousFeeRoute !== feeRoute && feeEdited) {
+      feeEdited = false;
+      fee.value = '';
+    }
+    previousFeeRoute = feeRoute;
+    if (feeWrap.hidden || feeEdited) return;
     const fillFee = (amount: number, message: string) => {
       fee.value = amount.toLocaleString('id-ID');
       suggested = true;
@@ -515,7 +523,10 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
       } else {
         feeStatus.textContent = 'Belum ada biaya untuk kombinasi ini di riwayat.';
       }
-    } catch { /* Transaction entry still works if the lookup fails. */ }
+    } catch {
+      if (current === revision && !feeEdited && fee.isConnected && defaultFee !== null)
+        fillFee(defaultFee, 'Tarif default antarbank. Riwayat tidak tersedia.');
+    }
     finally { if (current === revision) feeLookup = false; }
   };
   for (const id of ['#f-kind', '#f-acc', '#f-to', '#f-destination-bank', '#f-destination-custom-bank', '#f-transfer-method']) {
