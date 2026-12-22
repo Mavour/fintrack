@@ -265,3 +265,8 @@ CREATE TABLE IF NOT EXISTS transaction_admin_fees (
   expense_id INTEGER NOT NULL UNIQUE REFERENCES transactions(id) ON DELETE CASCADE,
   CHECK (parent_id != expense_id)
 );
+CREATE TABLE IF NOT EXISTS transaction_fee_routes (
+  transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+  destination_bank TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT ''
+);

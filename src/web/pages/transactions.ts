@@ -13,6 +13,8 @@ interface Tx {
   id: number; kind: string; amount_idr: number; account_id: number | null;
   to_account_id: number | null; category: string; note: string; occurred_at: string;
   fee_idr?: number;
+  destination_bank?: string | null;
+  transfer_method?: string | null;
   fee_parent_id?: number | null;
   investment_symbol?: string | null;
   investment_asset_key?: string | null;
@@ -430,14 +432,62 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
   assetType.onchange = fillAssets;
   type.addEventListener('change', () => { fields.hidden = type.value !== 'purchase'; });
   const feeWrap = body.querySelector<HTMLElement>('#f-fee-wrap')!;
-  const syncFee = () => { feeWrap.hidden = !supportsAdminFee(type.value); };
-  type.addEventListener('change', syncFee);
-  syncFee();
+  const destinationWrap = body.querySelector<HTMLElement>('#f-destination-bank-wrap')!;
+  const fee = body.querySelector<HTMLInputElement>('#f-fee')!;
+  const feeStatus = body.querySelector<HTMLElement>('#f-fee-status')!;
+  let revision = 0;
+  let feeEdited = false;
+  let suggested = false;
+  let feeLookup = false;
+  fee.addEventListener('input', () => {
+    feeEdited = true;
+    suggested = false;
+    feeStatus.textContent = '';
+  });
+  const syncFee = async () => {
+    const current = ++revision;
+    feeLookup = false;
+    const kind = type.value;
+    feeWrap.hidden = !supportsAdminFee(kind);
+    destinationWrap.hidden = kind !== 'external_transfer';
+    if (suggested) fee.value = '';
+    suggested = false;
+    feeStatus.textContent = '';
+    if (feeWrap.hidden || feeEdited) return;
+    const method = body.querySelector<HTMLInputElement>('#f-transfer-method')!.value.trim();
+    const destination = body.querySelector<HTMLInputElement>('#f-destination-bank')!.value.trim();
+    const from = body.querySelector<HTMLSelectElement>('#f-acc')!.value;
+    const to = body.querySelector<HTMLSelectElement>('#f-to')!.value;
+    if (!from || !method || (kind === 'external_transfer' ? !destination : !to)) return;
+    feeLookup = true;
+    const query = new URLSearchParams({ kind, account_id: from, transfer_method: method,
+      ...(kind === 'external_transfer' ? { destination_bank: destination } : { to_account_id: to }) });
+    try {
+      const result = await api.get(`/api/transactions/fee-suggestion?${query}`) as { fee_idr: number | null };
+      if (current !== revision || feeEdited || !fee.isConnected) return;
+      if (result.fee_idr !== null) {
+        fee.value = result.fee_idr.toLocaleString('id-ID');
+        suggested = true;
+        feeStatus.textContent = 'Diisi dari riwayat. Bisa diubah.';
+      } else {
+        feeStatus.textContent = 'Belum ada biaya untuk kombinasi ini di riwayat.';
+      }
+    } catch { /* Transaction entry still works if the lookup fails. */ }
+    finally { if (current === revision) feeLookup = false; }
+  };
+  for (const id of ['#f-kind', '#f-acc', '#f-to', '#f-destination-bank', '#f-transfer-method']) {
+    body.querySelector(id)!.addEventListener('change', () => void syncFee());
+  }
+  void syncFee();
   fields.hidden = type.value !== 'purchase';
   fillAssets();
   void api.get('/api/portfolio/purchase-options').then(data => { options = data as typeof options; fillAssets(); }).catch(() => {});
   save.onclick = async () => {
     if (save.disabled) return;
+    if (feeLookup && !feeEdited) {
+      feeStatus.textContent = 'Sedang mencari biaya di riwayat. Coba simpan lagi sebentar.';
+      return;
+    }
     save.disabled = type.disabled = true;
     save.classList.add('btn-loading');
     const v = (id: string) => (body.querySelector(id) as HTMLInputElement | HTMLSelectElement).value;
@@ -448,7 +498,8 @@ export function openNewTransaction(accounts: AccountRef[], kind: string, onSaved
         ...(kind === 'purchase' ? { type: assetType.value, symbol: asset.value || custom.value.trim(), name: options.find(a => a.type === assetType.value && a.symbol === asset.value)?.name || custom.value.trim(), qty: readDecimal(fields.querySelector('#p-qty')!) } : {}),
         kind,
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
-        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!) } : {}),
+        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!),
+          destination_bank: kind === 'external_transfer' ? v('#f-destination-bank') : '', transfer_method: v('#f-transfer-method') } : {}),
         account_id: Number(v('#f-acc')),
         ...(kind === 'transfer' || cashTransferKind(kind) ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || 'Lainnya',
@@ -469,6 +520,8 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
   const init: TxFormInit = {
     amount_idr: tx.amount_idr,
     fee_idr: tx.fee_idr,
+    destination_bank: tx.destination_bank,
+    transfer_method: tx.transfer_method,
     account_id: tx.account_id,
     to_account_id: tx.to_account_id,
     category: tx.category,
@@ -493,7 +546,8 @@ function openEdit(el: HTMLElement, tx: Tx, accounts: AccountRef[]): void {
     try {
       const saved = await api.patch(`/api/transactions/${tx.id}`, {
         amount_idr: readNumber(body.querySelector('#f-amount')!, 1),
-        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!) } : {}),
+        ...(supportsAdminFee(kind) ? { fee_idr: readNumber(body.querySelector('#f-fee')!),
+          destination_bank: kind === 'external_transfer' ? v('#f-destination-bank') : '', transfer_method: v('#f-transfer-method') } : {}),
         account_id: Number(v('#f-acc')),
         ...(tx.kind === 'transfer' ? { to_account_id: Number(v('#f-to')) } : {}),
         category: v('#f-cat') || tx.category,

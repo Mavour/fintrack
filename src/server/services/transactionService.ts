@@ -62,11 +62,41 @@ const OccurredAtSchema = z.string().transform((value, ctx) => {
   return z.NEVER;
 });
 
+const routeText = z.string().trim().max(80).transform(value => value.replace(/\s+/g, ' '));
+export const FeeSuggestionSchema = z.object({
+  kind: z.enum(['transfer', 'external_transfer', ...cashTransferKinds]),
+  account_id: z.coerce.number().int().positive(),
+  to_account_id: z.coerce.number().int().positive().optional(),
+  destination_bank: routeText.optional(), transfer_method: routeText,
+});
+
+export function suggestAdminFee(db: Database.Database, route: z.infer<typeof FeeSuggestionSchema>): number | null {
+  const external = route.kind === 'external_transfer';
+  if (!route.transfer_method || (external ? !route.destination_bank : !route.to_account_id)) return null;
+  const cashKind = cashTransferKind(route.kind);
+  const category = external ? externalTransferCategory : cashKind ? cashTransfers[cashKind].category : null;
+  const result = db.prepare(`SELECT COALESCE(fee.amount_idr, 0)
+    FROM transaction_fee_routes r JOIN transactions t ON r.transaction_id = t.id
+    LEFT JOIN transaction_admin_fees link ON link.parent_id = t.id
+    LEFT JOIN transactions fee ON fee.id = link.expense_id
+    WHERE t.kind = ? AND t.account_id = ? AND t.to_account_id IS ?
+      AND (? IS NULL OR t.category = ?) AND r.destination_bank = ? COLLATE NOCASE AND r.method = ? COLLATE NOCASE
+      AND (? IS NOT NULL OR t.category NOT IN (${cashTransferKinds.map(() => '?').join(',')}))
+    ORDER BY t.occurred_at DESC, t.id DESC LIMIT 1`).pluck().get(
+    external ? 'expense' : 'transfer', route.account_id, external ? null : route.to_account_id,
+    category, category, external ? route.destination_bank : '', route.transfer_method, category,
+    ...cashTransferKinds.map(key => cashTransfers[key].category),
+  ) as number | undefined;
+  return result ?? null;
+}
+
 const AdminFeeSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
 
 export const CreateTxSchema = z.object({
   kind: z.enum(['expense', 'income', 'transfer', 'external_transfer', ...cashTransferKinds]),
   fee_idr: AdminFeeSchema,
+  destination_bank: routeText.optional(),
+  transfer_method: routeText.optional(),
   amount_idr: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   account_id: z.number().int().positive(),
   to_account_id: z.number().int().positive().nullable().optional(),
@@ -130,6 +160,8 @@ export const InvestmentWithdrawalSchema = z.discriminatedUnion('source', [
 
 export const UpdateTxSchema = z.object({
   fee_idr: AdminFeeSchema,
+  destination_bank: routeText.optional(),
+  transfer_method: routeText.optional(),
   category: z.string().min(1).max(60).optional(),
   note: z.string().max(500).optional(),
   occurred_at: OccurredAtSchema.optional(),
@@ -151,6 +183,8 @@ export interface Tx {
   created_at: string;
   fee_idr: number;
   fee_parent_id: number | null;
+  destination_bank: string | null;
+  transfer_method: string | null;
   investment_symbol: string | null;
   investment_asset_key: string | null;
 }
@@ -158,10 +192,11 @@ export interface Tx {
 const selectTransactions = `SELECT transactions.*, investment_withdrawals.symbol AS investment_symbol,
   investment_withdrawals.wallet_asset_key AS investment_asset_key,
   COALESCE((SELECT amount_idr FROM transactions fee WHERE fee.id = admin_fee.expense_id), 0) AS fee_idr,
-  fee_link.parent_id AS fee_parent_id
-  FROM transactions LEFT JOIN investment_withdrawals ON transaction_id = transactions.id
+  fee_link.parent_id AS fee_parent_id, fee_route.destination_bank, fee_route.method AS transfer_method
+  FROM transactions LEFT JOIN investment_withdrawals ON investment_withdrawals.transaction_id = transactions.id
   LEFT JOIN transaction_admin_fees admin_fee ON admin_fee.parent_id = transactions.id
-  LEFT JOIN transaction_admin_fees fee_link ON fee_link.expense_id = transactions.id`;
+  LEFT JOIN transaction_admin_fees fee_link ON fee_link.expense_id = transactions.id
+  LEFT JOIN transaction_fee_routes fee_route ON fee_route.transaction_id = transactions.id`;
 
 function getBalance(db: Database.Database, id: number): number {
   const row = db.prepare('SELECT balance_idr FROM accounts WHERE id = ?').get(id) as
@@ -266,6 +301,19 @@ function saveAdminFee(db: Database.Database, id: number, tx: {
   }
 }
 
+function saveFeeRoute(db: Database.Database, id: number, tx: {
+  kind: TxKind; category: string; destination_bank?: string | null; transfer_method?: string | null;
+}): void {
+  if (!supportsAdminFee(tx.kind, tx.category)) return;
+  if (!tx.transfer_method && !tx.destination_bank) {
+    db.prepare('DELETE FROM transaction_fee_routes WHERE transaction_id = ?').run(id);
+    return;
+  }
+  db.prepare(`INSERT INTO transaction_fee_routes (transaction_id, destination_bank, method)
+    VALUES (?, ?, ?) ON CONFLICT(transaction_id) DO UPDATE SET destination_bank = excluded.destination_bank, method = excluded.method`)
+    .run(id, tx.kind === 'expense' ? tx.destination_bank ?? '' : '', tx.transfer_method ?? '');
+}
+
 export function createTransaction(db: Database.Database, input: CreateTxInput, audit = true): Tx {
   const request = CreateTxSchema.parse(input);
   const cashKind = cashTransferKind(request.kind, request.category);
@@ -305,6 +353,7 @@ export function createTransaction(db: Database.Database, input: CreateTxInput, a
     adjustBalances(db, undefined, { ...parsed, to_account_id: parsed.to_account_id ?? null });
     const id = Number(insert().lastInsertRowid);
     if (parsed.fee_idr) saveAdminFee(db, id, { ...parsed, occurred_at: occurred });
+    if (parsed.transfer_method || parsed.destination_bank) saveFeeRoute(db, id, parsed);
     const tx = getTransaction(db, id)!;
     if (audit) recordFinanceChange(db, 'create', tx.id, { accounts: before }, { tx, accounts: snapshotBalances(db, ...ids) });
     return tx;
@@ -350,7 +399,7 @@ export function listTransactions(
   const where: string[] = [];
   const params: unknown[] = [];
   if (kind) {
-    where.push(kind !== 'transfer' ? 'kind = ? AND transaction_id IS NULL' : 'kind = ?');
+    where.push(kind !== 'transfer' ? 'kind = ? AND investment_withdrawals.transaction_id IS NULL' : 'kind = ?');
     params.push(kind);
   }
   if (month) {
@@ -373,6 +422,8 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       ...existing,
       amount_idr: parsed.amount_idr ?? existing.amount_idr,
       fee_idr: parsed.fee_idr ?? existing.fee_idr,
+      destination_bank: parsed.destination_bank ?? existing.destination_bank,
+      transfer_method: parsed.transfer_method ?? existing.transfer_method,
       account_id: parsed.account_id ?? existing.account_id,
       to_account_id: parsed.to_account_id === undefined ? existing.to_account_id : parsed.to_account_id,
       category: previousCashKind || existing.investment_symbol || (existing.kind === 'expense' && existing.category === externalTransferCategory) ? existing.category : parsed.category ?? existing.category,
@@ -406,6 +457,7 @@ export function updateTransaction(db: Database.Database, id: number, input: Upda
       id,
     );
     if (next.fee_idr || existing.fee_idr) saveAdminFee(db, id, next);
+    if (parsed.transfer_method !== undefined || parsed.destination_bank !== undefined) saveFeeRoute(db, id, next);
     const updated = getTransaction(db, id)!;
     recordFinanceChange(db, 'update', id, before, { tx: updated, accounts: snapshotBalances(db, ...ids) });
     return updated;
@@ -434,6 +486,8 @@ export function deleteTransaction(db: Database.Database, id: number): void {
       } else if (withdrawn) restoreWithdrawnAsset(db, withdrawn);
     }
     if (existing.fee_idr) saveAdminFee(db, id, { ...existing, fee_idr: 0 });
+    if (existing.transfer_method !== null || existing.destination_bank !== null)
+      db.prepare('DELETE FROM transaction_fee_routes WHERE transaction_id = ?').run(id);
     db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
     recordFinanceChange(db, 'delete', id, before, { accounts: snapshotBalances(db, ...ids) });
   });

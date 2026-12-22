@@ -43,7 +43,7 @@ export function rememberApiSnapshot(path: string, data: unknown): void {
 
 async function req(path: string, init?: RequestInit): Promise<unknown> {
   const read = !init?.method || init.method === 'GET';
-  const cacheable = read && path !== '/api/kpr' && path.startsWith('/api/') && !path.startsWith('/api/auth/');
+  const cacheable = read && path !== '/api/kpr' && !path.startsWith('/api/transactions/fee-suggestion?') && path.startsWith('/api/') && !path.startsWith('/api/auth/');
   if (read && isApiReadPaused()) {
     if (cacheable && snapshots.has(path)) return structuredClone(snapshots.get(path));
     throw new ApiError('Pembaruan tertunda. Mencoba lagi otomatis.', 429, retryAt);

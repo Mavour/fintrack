@@ -97,6 +97,31 @@ describe('cash withdrawal and deposit', () => {
     expect(balances()).toEqual([{ balance_idr: 1_000_000 }, { balance_idr: 50_000 }, { balance_idr: 0 }]);
   });
 
+  it('suggests the latest fee only for a matching source, bank and transfer method', async () => {
+    const base = { kind: 'external_transfer' as const, account_id: bank, amount_idr: 10_000,
+      category: 'Transfer ke Orang Lain', note: 'Rani', destination_bank: ' BCA ', transfer_method: 'Transfer   Online' };
+    createTransaction(db, { ...base, fee_idr: 6_500 });
+    createTransaction(db, { ...base, transfer_method: 'BI-FAST', fee_idr: 2_500 });
+    createTransaction(db, { ...base, destination_bank: 'BNI', fee_idr: 1_000 });
+    createTransaction(db, { ...base, account_id: cash, fee_idr: 500 });
+    createTransaction(db, { ...base, destination_bank: '', transfer_method: '', fee_idr: 100 });
+    const lookup = async (method = 'transfer online', destination = 'bca', account = bank) => {
+      const query = new URLSearchParams({ kind: 'external_transfer', account_id: String(account), destination_bank: destination, transfer_method: method });
+      return (await app.inject('/api/transactions/fee-suggestion?' + query)).json();
+    };
+    expect(await lookup()).toEqual({ fee_idr: 6_500 });
+    expect(await lookup('BI-FAST')).toEqual({ fee_idr: 2_500 });
+    expect(await lookup('RTGS')).toEqual({ fee_idr: null });
+    expect(await lookup('transfer online', 'bri')).toEqual({ fee_idr: null });
+    expect(await lookup('transfer online', 'bca', cash)).toEqual({ fee_idr: 500 });
+    const latest = createTransaction(db, { ...base, fee_idr: 0 });
+    expect(await lookup()).toEqual({ fee_idr: 0 });
+    updateTransaction(db, latest.id, { fee_idr: 7_000 });
+    expect(await lookup()).toEqual({ fee_idr: 7_000 });
+    deleteTransaction(db, latest.id);
+    expect(await lookup()).toEqual({ fee_idr: 6_500 });
+  });
+
   it('suggests distinct previous recipients without mixing in ordinary expense notes', async () => {
     for (const note of ['Rani', 'rani', 'Adi']) {
       createTransaction(db, { kind: 'external_transfer', amount_idr: 1000, account_id: bank, note, category: 'Lainnya', fee_idr: 500 });

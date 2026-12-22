@@ -308,6 +308,8 @@ export function readOccurredAt(body: HTMLElement): string {
 export interface TxFormInit {
   amount_idr?: number | null;
   fee_idr?: number;
+  destination_bank?: string | null;
+  transfer_method?: string | null;
   account_id?: number | null;
   to_account_id?: number | null;
   category?: string | null;
@@ -357,9 +359,17 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
   );
 
   fields.push(`<div id="f-fee-wrap"${supportsAdminFee(kind) ? '' : ' hidden'}>
+    <div id="f-destination-bank-wrap"${kind === 'external_transfer' ? '' : ' hidden'}>
+      <label for="f-destination-bank">Bank tujuan (opsional)</label>
+      <input id="f-destination-bank" maxlength="80" value="${escAttr(init?.destination_bank ?? '')}" placeholder="Contoh: BCA" />
+    </div>
+    <label for="f-transfer-method">Metode transfer (opsional)</label>
+    <input id="f-transfer-method" list="f-transfer-methods" maxlength="80" value="${escAttr(init?.transfer_method ?? '')}" placeholder="Contoh: BI-FAST" />
+    <datalist id="f-transfer-methods"><option value="BI-FAST"><option value="Transfer Online"><option value="SKN"><option value="RTGS"><option value="Sesama Bank"><option value="ATM"></datalist>
     <label for="f-fee">Biaya admin (Rp, opsional)</label>
     <input id="f-fee" data-number inputmode="numeric" value="${init?.fee_idr || ''}" placeholder="0" aria-describedby="f-fee-hint" />
-    <small id="f-fee-hint" class="muted">Isi sesuai biaya yang dikenakan. Tarif bisa berbeda menurut bank dan metode transfer.</small>
+    <small id="f-fee-hint" class="muted">Saran mengikuti riwayat akun asal, tujuan, dan metode. Sesuaikan jika tarif berbeda.</small>
+    <small id="f-fee-status" class="muted" role="status"></small>
   </div>`);
 
   if (init?.lockAccounts) {

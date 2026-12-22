@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { saveFinanceRequest } from '../services/financeRequest.js';
 import {
   listTransactions,
+  FeeSuggestionSchema,
+  suggestAdminFee,
   createTransaction,
   updateTransaction,
   deleteTransaction,
@@ -26,6 +28,11 @@ const ListQuery = z.object({
 const IdParam = z.object({ id: z.coerce.number().int().positive() });
 
 export function registerTransactionRoutes(app: FastifyInstance, db: Database.Database): void {
+  app.get('/api/transactions/fee-suggestion', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return { fee_idr: suggestAdminFee(db, FeeSuggestionSchema.parse(req.query)) };
+  });
+
   app.get('/api/transactions/categories', async () => listTransactionCategories(db));
 
   app.get('/api/transactions/notes', async (req) => {
