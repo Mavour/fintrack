@@ -1250,3 +1250,11 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
   .kpr-simulator form button { width: 100%; }
   .kpr-page details, .kpr-page label, .kpr-page input { min-width: 0; max-width: 100%; }
 }
+.wallet-sync-details { margin-top: 8px; }
+.wallet-sync-details > summary {
+  width: fit-content; max-width: 100%; min-height: 40px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+  color: var(--primary-dark); font-size: .85rem; font-weight: 700;
+}
+.wallet-sync-details > summary:hover { background: var(--primary-soft); }
+.wallet-sync-copy { padding: 8px 0 2px; overflow-wrap: anywhere; }

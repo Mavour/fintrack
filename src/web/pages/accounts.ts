@@ -130,12 +130,17 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
       return `<div class="acc-item">
         <div class="row" style="flex-wrap:wrap">${chainBadge(w.network_type === 'evm' ? 'evm' : 'solana')}${walletChip(w.label || 'Wallet', walletUrl(w.address))}</div>
         <div style="margin-top:8px">${shortAddrLink(w.address)} <button class="btn-ghost copy-btn" data-copy="${w.address}">Salin</button></div>
-        <div class="muted">Sync terakhir: ${okAt ? timeAgo(okAt) : 'belum pernah'}</div>
-        ${errRows.map(provLine).join('')}
-        ${okRows.map(provLine).join('')}
-        <div class="muted" style="margin-top:6px">${w.network_type === 'solana'
-          ? 'Saldo, staking, LP, dan dana limit order dibaca terpisah. Reward referral pending/claimable memerlukan verifikasi di Meteora dan belum termasuk total.'
-          : 'Saldo EVM termasuk Elysium (Kinetiq) dan Robinhood Chain. Token Robinhood serta LP aktif Uniswap v3/v4 dibaca langsung dari RPC. LP yang dititipkan ke staking/vault dan DEX lain memerlukan adapter tersendiri. Token tanpa harga belum termasuk total; cek status provider untuk kelengkapan sinkronisasi.'}</div>
+        <details class="wallet-sync-details" id="wallet-sync-${w.id}">
+          <summary>Status sinkronisasi</summary>
+          <div class="wallet-sync-copy">
+            <div class="muted">Sync terakhir: ${okAt ? timeAgo(okAt) : 'belum pernah'}</div>
+            ${errRows.map(provLine).join('')}
+            ${okRows.map(provLine).join('')}
+            <div class="muted" style="margin-top:6px">${w.network_type === 'solana'
+              ? 'Saldo, staking, LP, dan dana limit order dibaca terpisah. Reward referral pending/claimable memerlukan verifikasi di Meteora dan belum termasuk total.'
+              : 'Saldo EVM termasuk Elysium (Kinetiq) dan Robinhood Chain. Token Robinhood serta LP aktif Uniswap v3/v4 dibaca langsung dari RPC. LP yang dititipkan ke staking/vault dan DEX lain memerlukan adapter tersendiri. Token tanpa harga belum termasuk total; cek status provider untuk kelengkapan sinkronisasi.'}</div>
+          </div>
+        </details>
         ${hiddenRow}
         <div class="row" style="margin-top:8px">
           <button class="btn-ghost" data-wedit="${w.id}">Ubah</button>

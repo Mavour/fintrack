@@ -346,6 +346,15 @@ try {
   console.log('PASS portfolio filters, sort, tabs, limit order details, price refresh button, wallet cost basis and manual/wallet withdrawals');
 
   await page.locator('#sidebar a[href="#/akun"]').click();
+  const walletStatus = page.locator('#wallet-sync-1');
+  const statusDetails = walletStatus.getByText('Sync terakhir:', { exact: false });
+  await walletStatus.locator('summary').waitFor();
+  assert.equal(await statusDetails.isVisible(), false);
+  await walletStatus.locator('summary').click();
+  await statusDetails.waitFor();
+  await walletStatus.getByText(/Saldo, staking, LP/).waitFor();
+  await walletStatus.locator('summary').click();
+  await statusDetails.waitFor({ state: 'hidden' });
   await page.locator('[data-whidden="1"]').click();
   await page.locator('#whidden-1').getByText('QA-DUST', { exact: false }).waitFor();
   await page.locator('[data-whidden="1"]').click();
