@@ -4,7 +4,7 @@ import { getAccount } from './accountService.js';
 import { parseQty } from './money.js';
 import { getAssetBySymbol, upsertAsset, listWithdrawalAssets, restoreWithdrawnAsset, withdrawAssetUnits, type WithdrawnAsset } from './portfolioService.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee, normalizeDestinationBank, commonDestinationBanks } from '../../shared/cashTransfer.js';
 import { recordFinanceChange, snapshotBalances } from './financeHistory.js';
 
 export const TxKindSchema = z.enum(['expense', 'income', 'transfer']);
@@ -63,11 +63,22 @@ const OccurredAtSchema = z.string().transform((value, ctx) => {
 });
 
 const routeText = z.string().trim().max(80).transform(value => value.replace(/\s+/g, ' '));
+const bankText = routeText.transform(normalizeDestinationBank);
+
+export function listDestinationBanks(db: Database.Database): string[] {
+  const names = db.prepare("SELECT DISTINCT destination_bank FROM transaction_fee_routes WHERE destination_bank <> '' ORDER BY destination_bank COLLATE NOCASE").pluck().all() as string[];
+  const banks = new Map<string, string>();
+  for (const name of [...commonDestinationBanks, ...names.map(normalizeDestinationBank)]) {
+    if (!banks.has(name.toLowerCase())) banks.set(name.toLowerCase(), name);
+  }
+  return [...banks.values()];
+}
+
 export const FeeSuggestionSchema = z.object({
   kind: z.enum(['transfer', 'external_transfer', ...cashTransferKinds]),
   account_id: z.coerce.number().int().positive(),
   to_account_id: z.coerce.number().int().positive().optional(),
-  destination_bank: routeText.optional(), transfer_method: routeText,
+  destination_bank: bankText.optional(), transfer_method: routeText,
 });
 
 export function suggestAdminFee(db: Database.Database, route: z.infer<typeof FeeSuggestionSchema>): number | null {
@@ -75,16 +86,18 @@ export function suggestAdminFee(db: Database.Database, route: z.infer<typeof Fee
   if (!route.transfer_method || (external ? !route.destination_bank : !route.to_account_id)) return null;
   const cashKind = cashTransferKind(route.kind);
   const category = external ? externalTransferCategory : cashKind ? cashTransfers[cashKind].category : null;
+  const bank = external ? route.destination_bank! : '';
+  const alias = commonDestinationBanks.some(name => name === bank) ? 'Bank ' + bank : bank;
   const result = db.prepare(`SELECT COALESCE(fee.amount_idr, 0)
     FROM transaction_fee_routes r JOIN transactions t ON r.transaction_id = t.id
     LEFT JOIN transaction_admin_fees link ON link.parent_id = t.id
     LEFT JOIN transactions fee ON fee.id = link.expense_id
     WHERE t.kind = ? AND t.account_id = ? AND t.to_account_id IS ?
-      AND (? IS NULL OR t.category = ?) AND r.destination_bank = ? COLLATE NOCASE AND r.method = ? COLLATE NOCASE
+      AND (? IS NULL OR t.category = ?) AND r.destination_bank COLLATE NOCASE IN (?, ?) AND r.method = ? COLLATE NOCASE
       AND (? IS NOT NULL OR t.category NOT IN (${cashTransferKinds.map(() => '?').join(',')}))
     ORDER BY t.occurred_at DESC, t.id DESC LIMIT 1`).pluck().get(
     external ? 'expense' : 'transfer', route.account_id, external ? null : route.to_account_id,
-    category, category, external ? route.destination_bank : '', route.transfer_method, category,
+    category, category, bank, alias, route.transfer_method, category,
     ...cashTransferKinds.map(key => cashTransfers[key].category),
   ) as number | undefined;
   return result ?? null;
@@ -95,7 +108,7 @@ const AdminFeeSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGE
 export const CreateTxSchema = z.object({
   kind: z.enum(['expense', 'income', 'transfer', 'external_transfer', ...cashTransferKinds]),
   fee_idr: AdminFeeSchema,
-  destination_bank: routeText.optional(),
+  destination_bank: bankText.optional(),
   transfer_method: routeText.optional(),
   amount_idr: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   account_id: z.number().int().positive(),
@@ -160,7 +173,7 @@ export const InvestmentWithdrawalSchema = z.discriminatedUnion('source', [
 
 export const UpdateTxSchema = z.object({
   fee_idr: AdminFeeSchema,
-  destination_bank: routeText.optional(),
+  destination_bank: bankText.optional(),
   transfer_method: routeText.optional(),
   category: z.string().min(1).max(60).optional(),
   note: z.string().max(500).optional(),

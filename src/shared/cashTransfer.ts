@@ -16,3 +16,21 @@ export function supportsAdminFee(kind: string, category?: string): boolean {
   return kind === 'external_transfer' || kind === 'transfer' || Boolean(cashTransferKind(kind))
     || (kind === 'expense' && category === externalTransferCategory);
 }
+
+export const commonDestinationBanks = ['BCA', 'BNI', 'BRI', 'BTN', 'Mandiri', 'BSI', 'CIMB Niaga',
+  'Danamon', 'Permata', 'OCBC', 'Maybank', 'Panin', 'Mega', 'BTPN', 'Jago', 'Jenius', 'SeaBank'] as const;
+
+export function normalizeDestinationBank(value: string): string {
+  const name = value.trim().replace(/\s+/g, ' ');
+  const key = name.toLowerCase().replace(/^bank /, '');
+  return commonDestinationBanks.find(bank => bank.toLowerCase() === key) ?? name;
+}
+
+export function defaultBankTransferFee(origin: string, destination: string, method: string): number | null {
+  if (!origin || !destination) return null;
+  if (normalizeDestinationBank(origin).toLowerCase() === normalizeDestinationBank(destination).toLowerCase()) return 0;
+  const key = method.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (key === 'transfer online') return 6500;
+  if (key === 'bi-fast') return 2500;
+  return null;
+}

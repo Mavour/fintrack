@@ -1,3 +1,4 @@
+import { defaultBankTransferFee } from '../src/shared/cashTransfer.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import Fastify from 'fastify';
@@ -122,6 +123,22 @@ describe('cash withdrawal and deposit', () => {
     expect(await lookup()).toEqual({ fee_idr: 6_500 });
   });
 
+  it('offers common banks and reuses custom banks from history without case duplicates', async () => {
+    const tx = { kind: 'external_transfer' as const, account_id: bank, amount_idr: 10_000,
+      category: 'Transfer ke Orang Lain', note: 'Rani', transfer_method: 'Transfer Online', fee_idr: 6_500 };
+    createTransaction(db, { ...tx, destination_bank: 'Bank Contoh' });
+    createTransaction(db, { ...tx, destination_bank: 'bank contoh' });
+    const bca = createTransaction(db, { ...tx, destination_bank: ' bank  bca ' });
+    expect(bca.destination_bank).toBe('BCA');
+    db.prepare("UPDATE transaction_fee_routes SET destination_bank = 'Bank BCA' WHERE transaction_id = ?").run(bca.id);
+    const banks = (await app.inject('/api/transactions/destination-banks')).json() as string[];
+    expect(banks).toEqual(expect.arrayContaining(['BCA', 'BNI', 'BRI', 'Mandiri', 'Bank Contoh']));
+    expect(banks.filter(name => name.toLowerCase() === 'bank contoh')).toHaveLength(1);
+    expect(banks).not.toContain('Bank BCA');
+    const response = await app.inject('/api/transactions/fee-suggestion?kind=external_transfer&account_id=' + bank + '&destination_bank=BCA&transfer_method=Transfer+Online');
+    expect(response.json()).toEqual({ fee_idr: 6_500 });
+  });
+
   it('suggests distinct previous recipients without mixing in ordinary expense notes', async () => {
     for (const note of ['Rani', 'rani', 'Adi']) {
       createTransaction(db, { kind: 'external_transfer', amount_idr: 1000, account_id: bank, note, category: 'Lainnya', fee_idr: 500 });
@@ -176,6 +193,16 @@ describe('cash withdrawal and deposit', () => {
     expect((await app.inject({ method: 'POST', url: '/api/transactions', payload })).statusCode).toBe(400);
     expect(balances()).toEqual(before);
     expect(db.prepare('SELECT * FROM transactions').all()).toEqual([]);
+  });
+});
+
+describe('default bank transfer fees', () => {
+  it('uses the chosen method only for different banks and leaves unknown fees blank', () => {
+    expect(defaultBankTransferFee('Bank BCA', 'bca', 'Transfer Online')).toBe(0);
+    expect(defaultBankTransferFee('BNI', 'BRI', 'Transfer Online')).toBe(6500);
+    expect(defaultBankTransferFee('BNI', 'BRI', 'BI-FAST')).toBe(2500);
+    expect(defaultBankTransferFee('BNI', 'BRI', '')).toBeNull();
+    expect(defaultBankTransferFee('', 'BRI', 'BI-FAST')).toBeNull();
   });
 });
 

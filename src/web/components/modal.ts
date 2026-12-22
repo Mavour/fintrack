@@ -1,7 +1,7 @@
 import { icons } from './icons.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { api } from '../lib/api.js';
-import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee } from '../../shared/cashTransfer.js';
+import { cashTransferKind, cashTransferKinds, cashTransfers, externalTransferCategory, supportsAdminFee, commonDestinationBanks, normalizeDestinationBank } from '../../shared/cashTransfer.js';
 import { wireNumericInputs } from '../lib/numericInput.js';
 import { toWitaInput, fromWitaInput } from '../../shared/time.js';
 
@@ -321,6 +321,22 @@ export interface TxFormInit {
   lockAccounts?: boolean;
 }
 
+function bankPicker(id: 'origin' | 'destination', label: string, value: string, visible: boolean): string {
+  const selected = normalizeDestinationBank(value);
+  const banks = [...new Set([...commonDestinationBanks, ...(selected ? [selected] : [])])];
+  return `<div id="f-${id}-bank-wrap"${visible ? '' : ' hidden'}>
+    <label for="f-${id}-bank">${label} (opsional)</label>
+    <select id="f-${id}-bank"><option value="">Pilih bank</option>
+      ${banks.map(bank => `<option value="${escAttr(bank)}"${bank === selected ? ' selected' : ''}>${escHtml(bank)}</option>`).join('')}
+      <option value="__other__">+ Tambah bank lain</option>
+    </select>
+    <div id="f-${id}-custom-bank-wrap" hidden>
+      <label for="f-${id}-custom-bank">Nama bank lain (${label.toLowerCase()})</label>
+      <input id="f-${id}-custom-bank" maxlength="80" placeholder="Ketik nama bank" />
+    </div>
+  </div>`;
+}
+
 export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxFormInit): string {
   const accOpts = (selected?: number | null) => accounts.map((a) => `<option value="${a.id}" ${a.id === selected ? 'selected' : ''}>${escHtml(a.name)}</option>`).join('');
   const accName = (id: number | null | undefined): string => (id == null ? '' : accounts.find((a) => a.id === id)?.name ?? '');
@@ -358,17 +374,21 @@ export function txForm(accounts: TxAccountRef[], kind = 'expense', init?: TxForm
     `<label for="f-amount">Nominal (Rp)</label><input id="f-amount" data-number inputmode="numeric" value="${init?.amount_idr ?? ''}" required />`,
   );
 
+  const methods = ['BI-FAST', 'Transfer Online', 'Sesama Bank', 'SKN', 'RTGS', 'ATM'];
+  const previousMethod = init?.transfer_method ?? '';
+  const method = methods.find(item => item.toLowerCase() === previousMethod.toLowerCase()) ?? previousMethod;
+  if (method && !methods.includes(method)) methods.push(method);
+
   fields.push(`<div id="f-fee-wrap"${supportsAdminFee(kind) ? '' : ' hidden'}>
-    <div id="f-destination-bank-wrap"${kind === 'external_transfer' ? '' : ' hidden'}>
-      <label for="f-destination-bank">Bank tujuan (opsional)</label>
-      <input id="f-destination-bank" maxlength="80" value="${escAttr(init?.destination_bank ?? '')}" placeholder="Contoh: BCA" />
-    </div>
+    ${bankPicker('origin', 'Bank asal', '', false)}
+    ${bankPicker('destination', 'Bank tujuan', init?.destination_bank ?? '', kind === 'external_transfer')}
     <label for="f-transfer-method">Metode transfer (opsional)</label>
-    <input id="f-transfer-method" list="f-transfer-methods" maxlength="80" value="${escAttr(init?.transfer_method ?? '')}" placeholder="Contoh: BI-FAST" />
-    <datalist id="f-transfer-methods"><option value="BI-FAST"><option value="Transfer Online"><option value="SKN"><option value="RTGS"><option value="Sesama Bank"><option value="ATM"></datalist>
+    <select id="f-transfer-method"><option value="">Pilih metode</option>
+      ${methods.map(value => `<option value="${escAttr(value)}"${method === value ? ' selected' : ''}>${escHtml(value)}</option>`).join('')}
+    </select>
     <label for="f-fee">Biaya admin (Rp, opsional)</label>
     <input id="f-fee" data-number inputmode="numeric" value="${init?.fee_idr || ''}" placeholder="0" aria-describedby="f-fee-hint" />
-    <small id="f-fee-hint" class="muted">Saran mengikuti riwayat akun asal, tujuan, dan metode. Sesuaikan jika tarif berbeda.</small>
+    <small id="f-fee-hint" class="muted">Saran mengikuti riwayat atau tarif default antarbank. Sesuaikan jika tarif berbeda.</small>
     <small id="f-fee-status" class="muted" role="status"></small>
   </div>`);
 
