@@ -8,10 +8,11 @@ vi.mock('../src/web/lib/state.js', () => ({ isDesktop: () => mocks.desktop, isPr
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('portfolio crypto totals in the UI', () => {
-  it.each([true, false])('includes LP and limit orders in the crypto summary (desktop=%s)', async (desktop) => {
+  it.each([[true, false], [false, false], [true, true], [false, true]])('includes priced LP and limit orders (desktop=%s, partial=%s)', async (desktop, partial) => {
     mocks.desktop = desktop;
     mocks.get.mockImplementation(async (url: string) => {
       if (url === '/api/portfolio') return {
+        valuation_coverage: { complete: !partial, missing_prices: partial ? ['wallet'] : [], missing_fx: false },
         assets: [], wallet_tokens: [], wallet_defi: [{
           symbol: 'USDC', name: 'Order', amount: '2', value_idr: 2000, value_usd: 2,
           price_idr: 1000, price_usd: 1, output_symbol: 'SOL', filled_pct: 0,
@@ -37,6 +38,14 @@ describe('portfolio crypto totals in the UI', () => {
     await renderPortfolio(root);
     expect(root.innerHTML).toMatch(new RegExp(`Tinggi \\(Crypto\\)[\\s\\S]*?<strong>${formatIdr(3000)}</strong>`));
     expect(root.innerHTML).toContain('Total aset kripto');
+    expect(root.innerHTML).toContain(`data-live-total>${partial ? '≈ ' : ''}${formatIdr(3000)}`);
+    expect(root.innerHTML).toContain(`data-live-lp-total>${partial ? '≈ ' : ''}${formatIdr(1000)}`);
+    expect(root.innerHTML).toContain(`data-live-defi-total>${partial ? '≈ ' : ''}${formatIdr(2000)}`);
+    if (partial) {
+      expect(root.innerHTML).toContain('Valuasi sebagian');
+      expect(root.innerHTML).toContain('P/L terhitung —');
+      expect(root.innerHTML).toContain('data-live-direct>—');
+    }
     expect(root.innerHTML).toContain(`<title>Crypto: ${formatIdr(3000)}</title>`);
     expect(root.innerHTML).toContain('Limit order &amp; DeFi');
     expect(root.innerHTML).toContain('Token &amp; staking');

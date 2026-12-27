@@ -29,6 +29,12 @@ export function formatCompactIdr(n: number): string {
   return formatIdr(n);
 }
 
+/** Subtotal of priced assets only; zero during incomplete coverage is ambiguous. */
+export function formatKnownValuation(n: number, partial: boolean, formatter = formatIdr): string {
+  if (!Number.isFinite(n) || (partial && n === 0)) return '—';
+  return partial ? `≈ ${formatter(n)}` : formatter(n);
+}
+
 export function formatPct(n: number | null): string {
   if (n === null || !Number.isFinite(n)) return '—';
   return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;

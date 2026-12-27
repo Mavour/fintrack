@@ -120,7 +120,25 @@ try {
 
   await page.locator('[data-valuation-coverage]').filter({ hasText: 'Valuasi sebagian' }).waitFor();
   assert.ok(sseClientCount() > 0, 'home should have a live update connection');
-  assert.equal(await page.locator('.wealth-card .big-num').textContent(), '—');
+  assert.match(await page.locator('.wealth-card .big-num').textContent(), /≈.*1\.732\.000/);
+  assert.match(await page.locator('#networth-label').textContent(), /sebagian/);
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.match(await page.locator('.wealth-card .big-num').innerText(), /≈.*1\.732\.000/);
+  assert.match(await page.locator('[data-live-allocation="Crypto"] .t-val').innerText(), /≈/);
+  await page.goto('/#/portofolio');
+  await page.locator('[data-portfolio-coverage]').filter({hasText: 'Valuasi sebagian'}).waitFor();
+  assert.match(await page.locator('[data-live-total]').innerText(), /≈.*1\.632\.000/);
+  await page.locator('#btn-privat').click();
+  await page.locator('[data-live-total]').filter({ hasText: /^••••••$/ }).waitFor();
+  assert.equal(await page.locator('[data-live-total]').innerText(), '••••••');
+  await page.locator('#btn-privat').click();
+  await page.locator('[data-live-total]').filter({ hasText: /≈.*1\.632\.000/ }).waitFor();
+  assert.match(await page.locator('[data-live-total]').innerText(), /≈.*1\.632\.000/);
+  await page.goto('/#/');
+  await page.locator('[data-valuation-coverage]').filter({hasText: 'Valuasi sebagian'}).waitFor();
+  await page.setViewportSize(originalViewport);
+
   db.exec(`INSERT INTO price_cache (symbol, price_idr, source) VALUES ('RD66', 1000, 'manual'), ('BBCA.JK', 1000, 'manual');
     INSERT INTO meta (key, value) VALUES ('wallet_hash_solana_1', 'fixture');`);
   emitLivePortfolio(getUnifiedPortfolio(db, undefined, { readOnly: true }));

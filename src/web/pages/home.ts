@@ -1,6 +1,6 @@
 import { api } from '../lib/api.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
-import { formatIdr, formatCompactIdr, formatPct, fmtDate, valuationNotice } from '../lib/format.js';
+import { formatIdr, formatCompactIdr, formatPct, fmtDate, valuationNotice, formatKnownValuation } from '../lib/format.js';
 import { witaMonth } from '../../shared/time.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { loadWealthTrend } from '../lib/trend.js';
@@ -54,7 +54,8 @@ function observeExpenseDonut(el: HTMLElement): (() => void) | undefined {
 }
 
 const show = (n: number | null) => (isPrivat() ? '••••••' : n === null ? '—' : formatIdr(n));
-const showCompact = (n: number) => (isPrivat() ? '•••' : formatCompactIdr(n));
+const showKnown = (n: number, partial: boolean) => isPrivat() ? '••••••' : formatKnownValuation(n, partial);
+const showCompact = (n: number, partial = false) => isPrivat() ? '•••' : formatKnownValuation(n, partial, formatCompactIdr);
 
 function setText(node: Element | null, value: string): void {
   if (!node || node.textContent === value) return;
@@ -68,7 +69,8 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
   const cash = Number(card.dataset.liveCash);
   const wealth = cash + frame.total_value_idr;
   const partial = frame.valuation_coverage?.complete === false;
-  setText(card.querySelector('.big-num'), show(partial ? null : wealth));
+  setText(card.querySelector('.big-num'), showKnown(wealth, partial));
+  setText(card.querySelector('#networth-label'), partial ? 'Kekayaan bersih (sebagian)' : 'Kekayaan bersih');
   const notice = card.querySelector<HTMLElement>('[data-valuation-coverage]');
   if (notice && frame.valuation_coverage) {
     const message = valuationNotice(frame.valuation_coverage);
@@ -76,14 +78,14 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
     setText(notice, message);
   }
   const pill = card.querySelector('.pill');
-  if (pill) { setText(pill, `P/L ${show(partial ? null : frame.floating_pl_idr)}`); pill.className = partial ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
-  setText(el.querySelector('[data-allocation-caption]'), partial ? 'Porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih');
+  if (pill) { setText(pill, `P/L${partial ? ' terhitung' : ''} ${showKnown(frame.floating_pl_idr, partial)}`); pill.className = partial ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
+  setText(el.querySelector('[data-allocation-caption]'), partial ? 'Nilai tersedia · porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih');
   el.querySelector('[data-allocation-bar]')?.toggleAttribute('hidden', partial);
   el.querySelectorAll<HTMLElement>('[data-live-allocation]').forEach((tile) => {
     const label = tile.dataset.liveAllocation!;
     const value = label === 'Kas' ? cash : frame.by_type[label === 'Crypto' ? 'crypto' : label === 'Saham' ? 'saham' : 'reksadana'] ?? 0;
     const amount = tile.querySelector('.t-val'), percent = tile.querySelector('.t-pct');
-    setText(amount, partial && label !== 'Kas' && !isPrivat() ? '—' : showCompact(value));
+    setText(amount, showCompact(value, partial && label !== 'Kas'));
     setText(percent, isPrivat() ? '•••' : partial ? '—' : `${((value / (wealth || 1)) * 100).toFixed(0)}%`);
   });
   const allocation: Record<string, number> = { Kas: cash, Crypto: frame.by_type.crypto ?? 0, Saham: frame.by_type.saham ?? 0, Reksadana: frame.by_type.reksadana ?? 0 };
@@ -167,21 +169,21 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
   const intro = `<div class="dashboard-intro"><div><h1>Ringkasan keuangan</h1></div><a class="overview-link" href="#/portofolio">Lihat portofolio <span aria-hidden="true">↗</span></a></div>`;
   const balanceCard = `
     <section class="card wealth-card home-worth" aria-labelledby="networth-label" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
-      <div class="networth-label" id="networth-label">Kekayaan bersih</div>
-      <div class="big-num">${show(partial ? null : dash.total_wealth_idr)}</div>
-      <div class="wealth-caption"><span class="pill ${partial ? 'muted' : pl >= 0 ? 'up' : 'down'}">P/L ${show(partial ? null : pl)}</span><span>Berdasarkan modal tercatat</span></div>
+      <div class="networth-label" id="networth-label">${partial ? 'Kekayaan bersih (sebagian)' : 'Kekayaan bersih'}</div>
+      <div class="big-num">${showKnown(dash.total_wealth_idr, partial)}</div>
+      <div class="wealth-caption"><span class="pill ${partial ? 'muted' : pl >= 0 ? 'up' : 'down'}">P/L${partial ? ' terhitung' : ''} ${showKnown(pl, partial)}</span><span>Berdasarkan modal tercatat</span></div>
       <div class="muted" data-valuation-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
     </section>`;
   const allocationCard = `<section class="card allocation-card" aria-labelledby="allocation-title">
     <h2 class="section-heading" id="allocation-title">Alokasi aset</h2>
-    <p class="muted" data-allocation-caption>${partial ? 'Porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih'}</p>
+    <p class="muted" data-allocation-caption>${partial ? 'Nilai tersedia · porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih'}</p>
     <div class="alloc-bar" data-allocation-bar aria-hidden="true"${partial ? ' hidden' : ''}>${isPrivat() ? '' : sorted.map(({ label, value_idr }, i) =>
       `<span style="width:${((value_idr / total) * 100).toFixed(1)}%;background:${ALLOC_COLORS[i]}" title="${label}"></span>`).join('')}</div>
     <div class="allocation-ledger">${sorted.map(({ label, value_idr }, i) =>
       `<div class="tile" data-live-allocation="${label}">
         <span class="allocation-key" style="--allocation-color:${ALLOC_COLORS[i]}" aria-hidden="true"></span>
         <span class="t-label">${label === 'Kas' ? 'Kas &amp; akun' : label}</span>
-        <strong class="t-val">${partial && label !== 'Kas' && !isPrivat() ? '—' : showCompact(value_idr)}</strong>
+        <strong class="t-val">${showCompact(value_idr, partial && label !== 'Kas')}</strong>
         <span class="t-pct">${isPrivat() ? '•••' : partial ? '—' : `${((value_idr / total) * 100).toFixed(0)}%`}</span>
       </div>`).join('')}</div>
   </section>`;

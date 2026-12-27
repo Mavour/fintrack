@@ -3,7 +3,7 @@ import { api } from '../lib/api.js';
 import { postFinance } from '../lib/financeRequests.js';
 import { patchContent, renderContent } from '../lib/patchContent.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
-import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo, valuationNotice } from '../lib/format.js';
+import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo, valuationNotice, formatKnownValuation } from '../lib/format.js';
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { coinAvatar } from '../lib/coinIcons.js';
@@ -127,7 +127,7 @@ export function applyLivePortfolio(el: HTMLElement, frame: PortfolioFrame): void
   data_assets = frame.assets;
   data_wallets = frame.wallet_tokens;
   const notice = valuationNotice(frame.valuation_coverage);
-  const total = (value: number) => show(notice ? null : value);
+  const total = (value: number) => isPrivat() ? '••••••' : formatKnownValuation(value, Boolean(notice));
   el.querySelector('.portfolio-workspace')?.toggleAttribute('data-partial-valuation', Boolean(notice));
   const status = el.querySelector<HTMLElement>('[data-portfolio-coverage]');
   if (status) { status.textContent = notice; status.hidden = !notice; }
@@ -139,7 +139,7 @@ export function applyLivePortfolio(el: HTMLElement, frame: PortfolioFrame): void
   if (frame.lp_value_idr !== undefined) text('[data-live-lp-total]', total(frame.lp_value_idr));
   if (frame.wallet_defi) text('[data-live-defi-total]', total(frame.wallet_defi.reduce((s, d) => s + (d.value_idr ?? 0), 0)));
   const pill = el.querySelector('[data-live-total-pl]');
-  if (pill) { pill.textContent = `P/L all-time ${total(frame.floating_pl_idr)}`; pill.className = notice ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
+  if (pill) { pill.textContent = `P/L ${notice ? 'terhitung' : 'all-time'} ${total(frame.floating_pl_idr)}`; pill.className = notice ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
   let subtotal = 0, subtotalUsd = 0;
   el.querySelectorAll<HTMLElement>('[data-edit], [data-cost]').forEach((row) => {
     const a = row.dataset.edit ? frame.assets.find((a) => a.symbol === row.dataset.edit) : undefined;
@@ -161,7 +161,7 @@ export function applyLivePortfolio(el: HTMLElement, frame: PortfolioFrame): void
     set('[data-live-feed]', cryptoFeed(a?.price_mode ?? w?.price_mode).replace(/^<span data-live-feed>|<\/span>$/g, ''));
   });
   text('[data-live-subtotal]', total(subtotal));
-  text('[data-live-subusd]', isPrivat() ? '•••' : formatUsd(notice ? null : subtotalUsd));
+  text('[data-live-subusd]', isPrivat() ? '•••' : formatKnownValuation(subtotalUsd, Boolean(notice), formatUsd));
 }
 
 interface DefiV {
@@ -192,7 +192,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     diversification_score: number; diversification_label: string; lp_fees_idr: number;
   };
   const coverageNotice = valuationNotice(data.valuation_coverage);
-  const total = (value: number) => show(coverageNotice ? null : value);
+  const total = (value: number) => isPrivat() ? '••••••' : formatKnownValuation(value, Boolean(coverageNotice));
   const lpValue = data.lp_value_idr ?? 0;
   const lpFees = data.lp_fees_idr ?? 0;
   data_costCache = data.cost_basis ?? {};
@@ -229,7 +229,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     <div class="card portfolio-summary">
       <div class="between"><span class="eyebrow">Total investasi</span></div>
       <div class="big-num" data-live-total>${total(data.total_value_idr)}</div>
-      <span data-live-total-pl class="pill ${coverageNotice ? 'muted' : data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L all-time ${total(data.floating_pl_idr)}</span>
+      <span data-live-total-pl class="pill ${coverageNotice ? 'muted' : data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L ${coverageNotice ? 'terhitung' : 'all-time'} ${total(data.floating_pl_idr)}</span>
       <div class="muted portfolio-coverage" data-portfolio-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
       <div class="crypto-breakdown" aria-label="Rincian aset kripto">
         <div class="between"><strong>Total aset kripto</strong><strong data-live-crypto>${total(byTypeVal('crypto'))}</strong></div>
@@ -274,7 +274,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
       <div class="between"><button class="btn-ghost" type="button" data-open-position="lp">Posisi LP</button><strong data-live-lp-total>${total(lpValue)}</strong></div>
       <div class="between"><button class="btn-ghost" type="button" data-open-position="orders">Limit order &amp; DeFi</button><strong data-live-defi-total>${total(defiTotalIdr)}</strong></div>
       </div>`
-    : `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${total(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatUsd(coverageNotice ? null : asetTotalUsd)}</div>`}</span></div>`;
+    : `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${total(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatKnownValuation(asetTotalUsd, Boolean(coverageNotice), formatUsd)}</div>`}</span></div>`;
   // Bukti live-update: umur harga termuda di daftar (halaman refresh otomatis via SSE tiap ada perubahan).
   const newestPriceAt = spotSorted
     .filter((r) => r.k === 'm' && r.a.price_fetched_at)
@@ -314,7 +314,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   data_defi = defiList;
   const defiSection = defiList.length === 0 ? '<div class="card empty">Belum ada limit order atau dana DeFi yang terdeteksi.</div>' : `<div class="card lp-section">
     <div class="between"><strong>Limit Order &amp; DeFi</strong><span class="muted">${defiList.length} kelompok dana</span></div>
-    <div class="between wrap" style="margin:8px 0 4px"><span class="muted">Total section ini</span><span style="text-align:right"><strong data-live-defi-total>${total(defiTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted">${formatUsd(coverageNotice ? null : defiTotalUsd)}</div>`}</span></div>
+    <div class="between wrap" style="margin:8px 0 4px"><span class="muted">Total section ini</span><span style="text-align:right"><strong data-live-defi-total>${total(defiTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted">${formatKnownValuation(defiTotalUsd, Boolean(coverageNotice), formatUsd)}</div>`}</span></div>
     ${defiList.map((d, i) => {
       const filled = d.filled_pct === null || d.filled_pct === undefined
         ? ''

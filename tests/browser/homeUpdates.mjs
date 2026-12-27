@@ -61,10 +61,13 @@ try {
   applyLiveHome(root, frame);
   check('repeated streaming frame makes no structural DOM mutations', observer.takeRecords().length === 0);
   applyLiveHome(root, {
-    ...frame, total_value_idr: 0, floating_pl_idr: -2000, by_type: {},
+    ...frame, total_value_idr: 2000000, floating_pl_idr: -2000, by_type: { crypto: 2000000 },
     valuation_coverage: { complete: false, missing_prices: ['wallet'], missing_fx: false },
   });
-  check('partial stream hides the total, percentages and aggregate loss', total.textContent === '—'
+  check('partial stream retains priced subtotal and hides misleading percentages', total.textContent === '≈ ' + formatIdr(3100000)
+    && root.querySelector('[data-live-allocation="Crypto"] .t-val').textContent.startsWith('≈ ')
+    && root.querySelector('[data-live-allocation="Saham"] .t-val').textContent === '—'
+    && root.querySelector('.wealth-caption .pill').textContent.includes('P/L terhitung')
     && legend?.textContent === '—' && root.querySelector('[data-allocation-bar]').hidden
     && !root.querySelector('.wealth-caption .pill').classList.contains('down'));
   applyLiveHome(root, frame);
