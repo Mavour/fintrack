@@ -10,7 +10,6 @@ import type { loadWealthTrend } from '../lib/trend.js';
 
 type History = Awaited<ReturnType<typeof loadWealthTrend>>;
 const config = { value: { label: 'Kekayaan bersih', color: 'var(--chart-1)' } } satisfies ChartConfig;
-const percent = new Intl.NumberFormat('id-ID', { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 });
 const dateLabel = (timestamp: number) => fmtDate(new Date(timestamp).toISOString());
 const axisDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: WITA_ZONE });
 
@@ -21,9 +20,7 @@ function WealthChart({ history }: { history: History }) {
     .map(({ day, total_wealth_idr }) => ({ timestamp: Date.parse(day), value: total_wealth_idr }))
     .filter(({ timestamp, value }) => Number.isFinite(timestamp) && Number.isFinite(value))
     .sort((a, b) => a.timestamp - b.timestamp);
-  const first = points[0];
   const last = points.at(-1);
-  const change = first && last && first.value > 0 ? (last.value - first.value) / first.value : null;
   const showChart = !privat && points.length >= 2;
 
   return (
@@ -38,12 +35,6 @@ function WealthChart({ history }: { history: History }) {
             </>
           )}
         </div>
-        {showChart && change !== null && (
-          <div className="wealth-trend-change">
-            <strong className={change > 0 ? 'pos' : change < 0 ? 'neg' : ''}>{percent.format(change)}</strong>
-            <span className="muted">Sejak {dateLabel(first.timestamp)}</span>
-          </div>
-        )}
       </header>
       {showChart ? (
         <>
@@ -84,7 +75,7 @@ function WealthChart({ history }: { history: History }) {
               </AreaChart>
             </ChartContainer>
           </div>
-          <p className="wealth-trend-footer">Snapshot harian sejak {dateLabel(first.timestamp)}. Data awal periode direkonstruksi dari transaksi dan harga tercatat.</p>
+          <p className="wealth-trend-footer">Saldo tercatat per hari. Snapshot lama bisa memuat valuasi sebagian.</p>
         </>
       ) : (
         <Card size="sm" className="wealth-trend-empty">

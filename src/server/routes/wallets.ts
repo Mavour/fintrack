@@ -10,7 +10,7 @@ import { listWallets, createWallet, updateWallet, deleteWallet, getWallet } from
 import { syncWallet, checkManualSyncCooldown, markManualSync, manualSyncKeyWallet, manualSyncKeyAll } from '../services/walletSync.js';
 import { emitSyncDone } from '../services/sse.js';
 import { logger } from '../logger.js';
-import { listPositions, listLp, lpSummary, getSyncStatus, walletSyncHealth } from '../services/walletRead.js';
+import { listPositions, listLp, lpSummary, getSyncStatus, walletSyncHealth, countWalletsAwaitingSnapshot } from '../services/walletRead.js';
 import { DebankProvider } from '../providers/debank.js';
 import { getTierStatus, isIdleMode, triggerAllTiersNow } from '../services/tierScheduler.js';
 import { unitsUsedLast24h, callsPerEndpoint24h, getCachedHyperCoverage } from '../services/debankMeter.js';
@@ -165,9 +165,10 @@ export function registerWalletRoutes(app: FastifyInstance, db: Database.Database
     const fx = db.prepare(`SELECT rate FROM fx_cache WHERE pair = 'USDIDR'`).get() as { rate: number } | undefined;
     return {
       health: walletSyncHealth(db),
+      pending_wallets: countWalletsAwaitingSnapshot(db),
       sync_status: getSyncStatus(db),
       tiers: getTierStatus(),
-      usd_idr: fx?.rate ?? 16000,
+      usd_idr: fx?.rate ?? null,
       debank: {
         configured: debank_configured,
         units_remaining,

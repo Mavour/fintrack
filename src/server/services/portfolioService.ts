@@ -6,6 +6,7 @@ import { readCachedIcons } from '../providers/tokenMeta.js';
 import { Decimal } from 'decimal.js';
 import { getLiveQuote, liveAssetId } from './liveCrypto.js';
 import { isKnownWalletSpam } from './walletSpam.js';
+import { countWalletsAwaitingSnapshot } from './walletRead.js';
 
 export const AssetTypeSchema = z.enum(['crypto', 'saham', 'reksadana']);
 export type AssetType = z.infer<typeof AssetTypeSchema>;
@@ -836,8 +837,11 @@ export function getUnifiedPortfolio(db: Database.Database, type?: AssetType, opt
   if (wt.unpriced) missingPrices.push('wallet');
   if (defi.unpriced) missingPrices.push('defi');
   if (lpUnpriced) missingPrices.push('lp');
+  // A new wallet can have neither positions nor a successful snapshot yet. An LP-only sync does not establish its token balance.
+  const pendingWallets = !type || type === 'crypto' ? countWalletsAwaitingSnapshot(db) : 0;
   return {
-    valuation_coverage: { complete: !missingPrices.length && !missingFx, missing_prices: missingPrices, missing_fx: missingFx },
+    valuation_coverage: { complete: !missingPrices.length && !missingFx && !pendingWallets, missing_prices: missingPrices, missing_fx: missingFx,
+      ...(pendingWallets ? { pending_wallets: pendingWallets } : {}) },
     unpriced_manual_assets: unpricedManualAssets,
     assets,
     wallet_tokens: walletTokens,

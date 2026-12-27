@@ -3,7 +3,7 @@ import { api } from '../lib/api.js';
 import { postFinance } from '../lib/financeRequests.js';
 import { patchContent, renderContent } from '../lib/patchContent.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
-import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo } from '../lib/format.js';
+import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo, valuationNotice } from '../lib/format.js';
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { coinAvatar } from '../lib/coinIcons.js';
@@ -30,7 +30,7 @@ let data_wallets: WalletTokenV[] = [];
 /** Snapshot limit order terakhir — dipakai untuk popup rincian per wallet. */
 let data_defi: DefiV[] = [];
 
-const show = (n: number) => (isPrivat() ? '••••••' : formatIdr(n));
+const show = (n: number | null) => (isPrivat() ? '••••••' : n === null ? '—' : formatIdr(n));
 
 /** Chip wallet yang bisa diklik → detail onchain (tab baru). */
 function walletChips(labels: string[], addrs?: Array<string | undefined>): string {
@@ -119,19 +119,27 @@ export interface PortfolioFrame {
   valuation_coverage?: import('../../shared/valuation.js').ValuationCoverage;
   assets: AssetV[]; wallet_tokens: WalletTokenV[];
   total_value_idr: number; floating_pl_idr: number; by_type: Record<string, number>;
+  lp_value_idr?: number; wallet_defi?: DefiV[];
 }
 
 /** Patch numeric cells only: streaming must not refetch or replace an interactive page. */
 export function applyLivePortfolio(el: HTMLElement, frame: PortfolioFrame): void {
   data_assets = frame.assets;
   data_wallets = frame.wallet_tokens;
+  const notice = valuationNotice(frame.valuation_coverage);
+  const total = (value: number) => show(notice ? null : value);
+  el.querySelector('.portfolio-workspace')?.toggleAttribute('data-partial-valuation', Boolean(notice));
+  const status = el.querySelector<HTMLElement>('[data-portfolio-coverage]');
+  if (status) { status.textContent = notice; status.hidden = !notice; }
   const text = (selector: string, value: string) => el.querySelectorAll(selector).forEach((node) => { node.textContent = value; });
-  text('[data-live-total]', show(frame.total_value_idr));
-  text('[data-live-crypto]', show(frame.by_type.crypto ?? 0));
-  text('[data-live-direct]', show(frame.assets.filter((a) => a.type === 'crypto').reduce((s, a) => s + (a.current_value_idr ?? 0), 0)
+  text('[data-live-total]', total(frame.total_value_idr));
+  text('[data-live-crypto]', total(frame.by_type.crypto ?? 0));
+  text('[data-live-direct]', total(frame.assets.filter((a) => a.type === 'crypto').reduce((s, a) => s + (a.current_value_idr ?? 0), 0)
     + frame.wallet_tokens.reduce((s, a) => s + (a.value_idr ?? 0), 0)));
+  if (frame.lp_value_idr !== undefined) text('[data-live-lp-total]', total(frame.lp_value_idr));
+  if (frame.wallet_defi) text('[data-live-defi-total]', total(frame.wallet_defi.reduce((s, d) => s + (d.value_idr ?? 0), 0)));
   const pill = el.querySelector('[data-live-total-pl]');
-  if (pill) { pill.textContent = `P/L all-time ${isPrivat() ? '•••' : formatIdr(frame.floating_pl_idr)}`; pill.className = `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
+  if (pill) { pill.textContent = `P/L all-time ${total(frame.floating_pl_idr)}`; pill.className = notice ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
   let subtotal = 0, subtotalUsd = 0;
   el.querySelectorAll<HTMLElement>('[data-edit], [data-cost]').forEach((row) => {
     const a = row.dataset.edit ? frame.assets.find((a) => a.symbol === row.dataset.edit) : undefined;
@@ -152,8 +160,8 @@ export function applyLivePortfolio(el: HTMLElement, frame: PortfolioFrame): void
     set('[data-live-pl]', `${desktop ? '' : '<span class="eyebrow">P/L</span>'}${plCell(a?.pl_idr ?? w?.pl_idr ?? null, a?.pl_percent ?? w?.pl_percent ?? null)}`);
     set('[data-live-feed]', cryptoFeed(a?.price_mode ?? w?.price_mode).replace(/^<span data-live-feed>|<\/span>$/g, ''));
   });
-  text('[data-live-subtotal]', show(subtotal));
-  text('[data-live-subusd]', isPrivat() ? '•••' : formatUsd(subtotalUsd));
+  text('[data-live-subtotal]', total(subtotal));
+  text('[data-live-subusd]', isPrivat() ? '•••' : formatUsd(notice ? null : subtotalUsd));
 }
 
 interface DefiV {
@@ -179,12 +187,12 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const openPanels = new Set([...el.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')].map((d) => d.dataset.panel));
   // Tanpa kedip: skeleton hanya saat pertama (konten lama dipertahankan saat refresh SSE).
   if (!el.innerHTML.trim()) el.innerHTML = `<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>`;
-  const data = (await api.get(`/api/portfolio`)) as {
-    assets: AssetV[]; wallet_tokens: WalletTokenV[]; cost_basis: Record<string, number>; hidden_tokens: number;
-    total_value_idr: number; total_cost_idr: number; by_type: Record<string, number>;
-    floating_pl_idr: number; diversification_score: number; diversification_label: string;
-    lp_value_idr: number; lp_fees_idr: number; wallet_defi: DefiV[];
+  const data = (await api.get(`/api/portfolio`)) as PortfolioFrame & {
+    cost_basis: Record<string, number>; hidden_tokens: number; total_cost_idr: number;
+    diversification_score: number; diversification_label: string; lp_fees_idr: number;
   };
+  const coverageNotice = valuationNotice(data.valuation_coverage);
+  const total = (value: number) => show(coverageNotice ? null : value);
   const lpValue = data.lp_value_idr ?? 0;
   const lpFees = data.lp_fees_idr ?? 0;
   data_costCache = data.cost_basis ?? {};
@@ -220,16 +228,17 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const summaryCard = `
     <div class="card portfolio-summary">
       <div class="between"><span class="eyebrow">Total investasi</span></div>
-      <div class="big-num" data-live-total>${show(data.total_value_idr)}</div>
-      <span data-live-total-pl class="pill ${data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L all-time ${isPrivat() ? '•••' : formatIdr(data.floating_pl_idr)}</span>
+      <div class="big-num" data-live-total>${total(data.total_value_idr)}</div>
+      <span data-live-total-pl class="pill ${coverageNotice ? 'muted' : data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L all-time ${total(data.floating_pl_idr)}</span>
+      <div class="muted portfolio-coverage" data-portfolio-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
       <div class="crypto-breakdown" aria-label="Rincian aset kripto">
-        <div class="between"><strong>Total aset kripto</strong><strong data-live-crypto>${show(byTypeVal('crypto'))}</strong></div>
-        <div class="between muted"><span>Token &amp; staking</span><span data-live-direct>${show(cryptoDirectValue)}</span></div>
-        <div class="between muted"><span>LP (termasuk fees)</span><span>${show(lpValue)}</span></div>
-        <div class="between muted"><span>Limit order &amp; DeFi</span><span>${show(defiTotalIdr)}</span></div>
+        <div class="between"><strong>Total aset kripto</strong><strong data-live-crypto>${total(byTypeVal('crypto'))}</strong></div>
+        <div class="between muted"><span>Token &amp; staking</span><span data-live-direct>${total(cryptoDirectValue)}</span></div>
+        <div class="between muted"><span>LP (termasuk fees)</span><span data-live-lp-total>${total(lpValue)}</span></div>
+        <div class="between muted"><span>Limit order &amp; DeFi</span><span data-live-defi-total>${total(defiTotalIdr)}</span></div>
         ${lpFees > 0 ? `<div class="muted" style="font-size:11px">Fees LP ${show(lpFees)} sudah termasuk, tidak ditambahkan lagi.</div>` : ''}
       </div>
-      <details class="risk-disclosure" data-panel="risk" ${openPanels.has('risk') ? 'open' : ''}><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
+      <details class="risk-disclosure" data-panel="risk" data-valuation-complete ${openPanels.has('risk') ? 'open' : ''}><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
         ${isPrivat() ? '' : `<div class="alloc-bar" style="background:var(--border)">${riskRows.map(([, , v, c]) => `<span style="width:${((v / tv) * 100).toFixed(1)}%;background:${c}"></span>`).join('')}</div>`}
         ${riskRows.map(([risk, label, v, c]) => `<div class="row muted" style="justify-content:space-between;font-size:12.5px"><span><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${c};margin-right:6px"></span>${risk} (${label})</span><strong>${isPrivat() ? '•••' : formatIdr(v)}</strong></div>`).join('')}
       </div></details>
@@ -260,12 +269,12 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     (s, r) => s + (r.k === 'm' ? (r.a.current_value_usd ?? 0) : (r.w.value_usd ?? 0)), 0);
   const asetSummary = filter === 'Crypto'
     ? `<div class="crypto-breakdown" aria-label="Hasil filter Crypto">
-      <div class="between"><strong>Total Crypto</strong><strong data-live-crypto>${show(byTypeVal('crypto'))}</strong></div>
-      <div class="between muted"><span>Token &amp; staking</span><strong data-live-direct>${show(cryptoDirectValue)}</strong></div>
-      <div class="between"><button class="btn-ghost" type="button" data-open-position="lp">Posisi LP</button><strong>${show(lpValue)}</strong></div>
-      <div class="between"><button class="btn-ghost" type="button" data-open-position="orders">Limit order &amp; DeFi</button><strong>${show(defiTotalIdr)}</strong></div>
+      <div class="between"><strong>Total Crypto</strong><strong data-live-crypto>${total(byTypeVal('crypto'))}</strong></div>
+      <div class="between muted"><span>Token &amp; staking</span><strong data-live-direct>${total(cryptoDirectValue)}</strong></div>
+      <div class="between"><button class="btn-ghost" type="button" data-open-position="lp">Posisi LP</button><strong data-live-lp-total>${total(lpValue)}</strong></div>
+      <div class="between"><button class="btn-ghost" type="button" data-open-position="orders">Limit order &amp; DeFi</button><strong data-live-defi-total>${total(defiTotalIdr)}</strong></div>
       </div>`
-    : `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${show(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatUsd(asetTotalUsd)}</div>`}</span></div>`;
+    : `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${total(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatUsd(coverageNotice ? null : asetTotalUsd)}</div>`}</span></div>`;
   // Bukti live-update: umur harga termuda di daftar (halaman refresh otomatis via SSE tiap ada perubahan).
   const newestPriceAt = spotSorted
     .filter((r) => r.k === 'm' && r.a.price_fetched_at)
@@ -274,7 +283,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     .pop();
   const freshNote = newestPriceAt ? ` <span class="muted" style="font-weight:400;font-size:12px">• harga ${timeAgo(newestPriceAt)}</span>` : '';
   const byTypeAll = new Map(Object.entries(data.by_type));
-  const compDonut = `<div class="card portfolio-composition"><h2 class="section-heading">Komposisi portofolio</h2><div class="allocation-chart">${donut(
+  const compDonut = `<div class="card portfolio-composition" data-valuation-complete><h2 class="section-heading">Komposisi portofolio</h2><div class="allocation-chart">${donut(
     TYPE_META.filter(([t]) => (byTypeAll.get(t) ?? 0) > 0).map(([t, label, color]) => ({
       label,
       value: byTypeAll.get(t)!,
@@ -292,7 +301,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
      <button class="btn-ghost" id="btn-withdraw">Tarik dana</button>
      <button class="btn-ghost" id="btn-privat" aria-label="Mode Privat" aria-pressed="${isPrivat()}">Privat</button>`;
   const analysis = shown.some(withBuyPrice)
-    ? `<div class="card"><strong>Analisis Keuntungan</strong>
+    ? `<div class="card" data-valuation-complete><strong>Analisis Keuntungan</strong>
       <div class="between" style="margin-top:10px"><span class="muted">Laba mengambang</span><strong class="${data.floating_pl_idr >= 0 ? 'pos' : 'neg'}">${show(data.floating_pl_idr)}</strong></div>
       <div class="between" style="margin-top:6px"><span class="muted">Modal</span><strong>${show(data.total_cost_idr)}</strong></div>
       ${lpValue > 0 ? `<div class="between" style="margin-top:6px"><span class="muted">Posisi LP</span><strong>${show(lpValue)}</strong></div>` : ''}
@@ -305,7 +314,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   data_defi = defiList;
   const defiSection = defiList.length === 0 ? '<div class="card empty">Belum ada limit order atau dana DeFi yang terdeteksi.</div>' : `<div class="card lp-section">
     <div class="between"><strong>Limit Order &amp; DeFi</strong><span class="muted">${defiList.length} kelompok dana</span></div>
-    <div class="between wrap" style="margin:8px 0 4px"><span class="muted">Total section ini</span><span style="text-align:right"><strong>${show(defiTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted">${formatUsd(defiTotalUsd)}</div>`}</span></div>
+    <div class="between wrap" style="margin:8px 0 4px"><span class="muted">Total section ini</span><span style="text-align:right"><strong data-live-defi-total>${total(defiTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted">${formatUsd(coverageNotice ? null : defiTotalUsd)}</div>`}</span></div>
     ${defiList.map((d, i) => {
       const filled = d.filled_pct === null || d.filled_pct === undefined
         ? ''
@@ -350,7 +359,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   ];
   if (renderId !== portfolioRenderId || location.hash !== routeHash) return;
   if (background && (isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back'))) return;
-  renderContent(el, `<div class="portfolio-workspace">
+  renderContent(el, `<div class="portfolio-workspace"${coverageNotice ? ' data-partial-valuation' : ''}>
     <div class="portfolio-actions"><h1>Portofolio</h1><div class="row">${buttons}</div></div>
     ${summaryCard}
     <div class="portfolio-tools"><details class="card portfolio-insights" data-panel="insights" ${openPanels.has('insights') ? 'open' : ''}>
@@ -1005,7 +1014,8 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
   let dlmm: DlmmWalletSnapshot[] = [];
   let health: { mode: string; last_success_at: string | null } = { mode: 'empty', last_success_at: null };
   let tiers: Record<string, { intervalSec: number; activeIntervalSec: number; lastSuccessAt: string | null; throttled: boolean; note: string | null }> | null = null;
-  let usdIdr = 16000;
+  let usdIdr: number | null = null;
+  let pendingWallets = false;
   let debankWarn = '';
   let debankProj = '';
   let providerWarns: string[] = [];
@@ -1017,14 +1027,15 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
     lpSummary = lpr.summary;
     dlmm = lpr.meteora_dlmm ?? [];
     const st = (await api.get('/api/wallets/status')) as {
-      health: typeof health; usd_idr: number;
+      health: typeof health; usd_idr: number | null; pending_wallets?: number;
       tiers?: Record<string, { intervalSec: number; activeIntervalSec: number; lastSuccessAt: string | null; throttled: boolean; note: string | null }>;
       sync_status: Array<{ provider: string; wallet_id: number | null; last_success_at: string | null; last_error: string | null }>;
       debank: { configured: boolean; units_remaining: number | null; budget: number; used_24h: number | null; calls_24h: Record<string, number> };
     };
     health = st.health;
     tiers = st.tiers ?? null;
-    usdIdr = st.usd_idr || 16000;
+    usdIdr = st.usd_idr || null;
+    pendingWallets = Boolean(st.pending_wallets);
     if (st.debank.configured && st.debank.budget > 0 && st.debank.units_remaining !== null && st.debank.units_remaining <= 0) {
       debankWarn = 'Unit DeBank habis — sync EVM otomatis dihentikan. Isi ulang unit di cloud.debank.com.';
     } else if (!st.debank.configured) {
@@ -1054,9 +1065,11 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
   const idrBoth = (usd: number | null): string => {
     if (usd === null) return '—';
     if (isPrivat()) return '•••';
-    return `<strong>${formatIdr(Math.round(usd * usdIdr))}</strong><div class="muted">${formatUsd(usd)}</div>`;
+    return `<strong>${usdIdr === null ? '—' : formatIdr(Math.round(usd * usdIdr))}</strong><div class="muted">${formatUsd(usd)}</div>`;
   };
-  const lpGrandUsd = lpSummary.total_position_usd + lpSummary.total_fees_usd;
+  const lpTvl = pendingWallets || lp.some(p => p.position_value_usd === null) ? null : lpSummary.total_position_usd;
+  const lpFees = pendingWallets || lp.some(p => p.unclaimed_fees_usd === null) ? null : lpSummary.total_fees_usd;
+  const lpGrandUsd = lpTvl === null || lpFees === null ? null : lpTvl + lpFees;
 
   let body = '';
   {
@@ -1065,8 +1078,8 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
     const rows = [...lp]
       .sort((a, b) => (val(a, lpSort.key) - val(b, lpSort.key)) * (lpSort.dir === 1 ? 1 : -1));
     const arrow = (k: 'tvl' | 'fees' | 'pool'): string => (lpSort.key === k ? (lpSort.dir === 1 ? ' ↑' : ' ↓') : '');
-    const head = `<div class="between wrap" style="margin-bottom:4px"><span class="muted">Total Posisi LP (${lpSummary.count} pool)</span><span style="text-align:right"><strong>${isPrivat() ? '••••••' : formatIdr(Math.round(lpGrandUsd * usdIdr))}</strong>${isPrivat() ? '' : `<div class="muted">${formatUsd(lpGrandUsd)}</div>`}</span></div>
-    <div class="between wrap" style="margin-bottom:8px"><span class="muted">TVL posisi: <strong>${isPrivat() ? '•••' : formatIdr(Math.round(lpSummary.total_position_usd * usdIdr))}</strong>${isPrivat() ? '' : ` (${formatUsd(lpSummary.total_position_usd)})`}</span><span class="muted">Fees belum diklaim: <strong>${isPrivat() ? '•••' : formatIdr(Math.round(lpSummary.total_fees_usd * usdIdr))}</strong>${isPrivat() ? '' : ` (${formatUsd(lpSummary.total_fees_usd)})`}</span></div>`;
+    const head = `<div class="between wrap" style="margin-bottom:4px"><span class="muted">Total Posisi LP (${lpSummary.count} pool)</span><span style="text-align:right">${idrBoth(lpGrandUsd)}</span></div>
+    <div class="between wrap" style="margin-bottom:8px"><div class="muted">TVL posisi <div>${idrBoth(lpTvl)}</div></div><div class="muted">Fees belum diklaim <div>${idrBoth(lpFees)}</div></div></div>`;
     if (rows.length === 0) {
       body = head + '<div class="empty">Tidak ada posisi LP pada filter ini. Token wallet ditampilkan di Daftar Aset di atas.</div>';
     } else {

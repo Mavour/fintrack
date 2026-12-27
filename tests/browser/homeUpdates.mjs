@@ -60,6 +60,16 @@ try {
   check('does not fetch charts or transactions on background sync', !calls.some(url => /wealth\/trend|transactions/.test(url)));
   applyLiveHome(root, frame);
   check('repeated streaming frame makes no structural DOM mutations', observer.takeRecords().length === 0);
+  applyLiveHome(root, {
+    ...frame, total_value_idr: 0, floating_pl_idr: -2000, by_type: {},
+    valuation_coverage: { complete: false, missing_prices: ['wallet'], missing_fx: false },
+  });
+  check('partial stream hides the total, percentages and aggregate loss', total.textContent === '—'
+    && legend?.textContent === '—' && root.querySelector('[data-allocation-bar]').hidden
+    && !root.querySelector('.wealth-caption .pill').classList.contains('down'));
+  applyLiveHome(root, frame);
+  check('complete stream restores the total and allocation', total.textContent === formatIdr(3600000)
+    && legend?.textContent === '69%' && !root.querySelector('[data-allocation-bar]').hidden);
   observer.disconnect();
   document.body.dataset.result = 'passed';
 } catch (error) {

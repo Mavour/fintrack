@@ -90,6 +90,17 @@ export function getSyncStatus(db: Database.Database, walletId?: number): SyncSta
     ORDER BY updated_at DESC`).all() as SyncStatusRow[];
 }
 
+/** Token rows cover older wallets. Current sync also records snapshots of genuinely empty wallets. */
+export function countWalletsAwaitingSnapshot(db: Database.Database): number {
+  return (db.prepare(`
+    SELECT COUNT(*) AS n FROM wallets w
+    WHERE NOT EXISTS (SELECT 1 FROM wallet_positions p WHERE p.wallet_id = w.id AND p.kind <> 'lp')
+      AND NOT EXISTS (SELECT 1 FROM meta WHERE key IN (
+        'wallet_hash_all_' || w.id, 'wallet_hash_solana_' || w.id, 'wallet_hash_evm_' || w.id
+      ))
+  `).get() as { n: number }).n;
+}
+
 /** "Sinkron Live" hanya bila sync wallet terakhir berhasil < 15 menit. */
 export function walletSyncHealth(db: Database.Database, liveMs = 15 * 60 * 1000): { mode: 'live' | 'stale' | 'empty'; last_success_at: string | null } {
   const rows = getSyncStatus(db).filter((s) => s.wallet_id !== null &&

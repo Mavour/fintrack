@@ -251,6 +251,7 @@ try {
   db.prepare("INSERT INTO wallets (id, label, address, network_type) VALUES (1, 'Solana QA', ?, 'solana')").run(address);
   db.exec(`INSERT INTO fx_cache (pair, rate) VALUES ('USDIDR', 16000);
     INSERT INTO assets (type, symbol, qty) VALUES ('crypto', 'QA-COIN', '1200.5');
+    INSERT INTO price_cache (symbol, price_idr, source) VALUES ('QA-COIN', 1000, 'manual');
     INSERT INTO lp_positions (wallet_id, pool_address, chain_id, protocol, pair, position_value_usd, unclaimed_fees_usd, pool_tvl_usd) VALUES
       (1, 'pool-qa-one', 'solana', 'Meteora DLMM', 'QA/USDC', 10, 3, 50),
       (1, 'pool-qa-two', 'solana', 'Meteora DLMM', 'QB/USDC', 20, 1, 100);
@@ -277,8 +278,8 @@ try {
   await page.locator('[data-f="Crypto"]').click();
   await page.locator('[data-f="Crypto"][aria-pressed="true"]').waitFor();
   const cryptoFilter = page.locator('[aria-label="Hasil filter Crypto"]');
-  assert.match(await cryptoFilter.locator('[data-live-crypto]').textContent(), /1\.024\.000/);
-  assert.match(await cryptoFilter.locator('[data-live-direct]').textContent(), /320\.000/);
+  assert.match(await cryptoFilter.locator('[data-live-crypto]').textContent(), /2\.224\.500/);
+  assert.match(await cryptoFilter.locator('[data-live-direct]').textContent(), /1\.520\.500/);
   assert.match(await cryptoFilter.locator('.between').filter({ has: page.locator('[data-open-position="lp"]') }).textContent(), /544\.000/);
   assert.match(await cryptoFilter.locator('.between').filter({ has: page.locator('[data-open-position="orders"]') }).textContent(), /160\.000/);
   await cryptoFilter.getByRole('button', { name: 'Posisi LP' }).click();

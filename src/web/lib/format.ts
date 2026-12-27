@@ -1,4 +1,15 @@
 import { WITA_ZONE, parseTimestamp, toWitaInput } from '../../shared/time.js';
+import type { ValuationCoverage } from '../../shared/valuation.js';
+
+export function valuationNotice(coverage?: ValuationCoverage): string {
+  if (!coverage || coverage.complete) return '';
+  const labels = { manual: 'aset manual', wallet: 'wallet', defi: 'DeFi', lp: 'LP' };
+  const reasons = [];
+  if (coverage.pending_wallets) reasons.push(`${coverage.pending_wallets} wallet menunggu sinkron pertama`);
+  if (coverage.missing_prices.length) reasons.push(`Harga atau nilai belum tersedia untuk ${coverage.missing_prices.map(kind => labels[kind]).join(', ')}`);
+  if (coverage.missing_fx) reasons.push('Kurs USD/IDR belum tersedia');
+  return reasons.length ? `Valuasi sebagian · ${reasons.join(' · ')}` : 'Valuasi sebagian';
+}
 
 export function formatIdr(n: number): string {
   return new Intl.NumberFormat('id-ID', {

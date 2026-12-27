@@ -1,6 +1,6 @@
 import { api } from '../lib/api.js';
 import { isScrollActive } from '../lib/scrollActivity.js';
-import { formatIdr, formatCompactIdr, formatPct, fmtDate } from '../lib/format.js';
+import { formatIdr, formatCompactIdr, formatPct, fmtDate, valuationNotice } from '../lib/format.js';
 import { witaMonth } from '../../shared/time.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { loadWealthTrend } from '../lib/trend.js';
@@ -53,7 +53,7 @@ function observeExpenseDonut(el: HTMLElement): (() => void) | undefined {
   };
 }
 
-const show = (n: number) => (isPrivat() ? '••••••' : formatIdr(n));
+const show = (n: number | null) => (isPrivat() ? '••••••' : n === null ? '—' : formatIdr(n));
 const showCompact = (n: number) => (isPrivat() ? '•••' : formatCompactIdr(n));
 
 function setText(node: Element | null, value: string): void {
@@ -62,21 +62,13 @@ function setText(node: Element | null, value: string): void {
   else node.textContent = value;
 }
 
-function valuationNotice(coverage?: ValuationCoverage): string {
-  if (!coverage || coverage.complete) return '';
-  const labels = { manual: 'aset manual', wallet: 'wallet', defi: 'DeFi', lp: 'LP' };
-  const reasons = coverage.missing_prices.length ? [`Harga atau nilai belum tersedia untuk ${coverage.missing_prices.map((kind) => labels[kind]).join(', ')}`] : [];
-  if (coverage.missing_fx) reasons.push('Kurs USD/IDR belum tersedia');
-  return `Valuasi sebagian · ${reasons.join(' · ')}`;
-}
-
 export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
   const card = el.querySelector<HTMLElement>('[data-live-cash]');
   if (!card) return;
   const cash = Number(card.dataset.liveCash);
   const wealth = cash + frame.total_value_idr;
-  const amount = card.querySelector('.big-num');
-  setText(amount, show(wealth));
+  const partial = frame.valuation_coverage?.complete === false;
+  setText(card.querySelector('.big-num'), show(partial ? null : wealth));
   const notice = card.querySelector<HTMLElement>('[data-valuation-coverage]');
   if (notice && frame.valuation_coverage) {
     const message = valuationNotice(frame.valuation_coverage);
@@ -84,13 +76,15 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
     setText(notice, message);
   }
   const pill = card.querySelector('.pill');
-  if (pill) { setText(pill, `P/L ${isPrivat() ? '•••' : formatIdr(frame.floating_pl_idr)}`); pill.className = `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
+  if (pill) { setText(pill, `P/L ${show(partial ? null : frame.floating_pl_idr)}`); pill.className = partial ? 'pill muted' : `pill ${frame.floating_pl_idr >= 0 ? 'up' : 'down'}`; }
+  setText(el.querySelector('[data-allocation-caption]'), partial ? 'Porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih');
+  el.querySelector('[data-allocation-bar]')?.toggleAttribute('hidden', partial);
   el.querySelectorAll<HTMLElement>('[data-live-allocation]').forEach((tile) => {
     const label = tile.dataset.liveAllocation!;
     const value = label === 'Kas' ? cash : frame.by_type[label === 'Crypto' ? 'crypto' : label === 'Saham' ? 'saham' : 'reksadana'] ?? 0;
     const amount = tile.querySelector('.t-val'), percent = tile.querySelector('.t-pct');
-    setText(amount, showCompact(value));
-    setText(percent, isPrivat() ? '•••' : `${((value / (wealth || 1)) * 100).toFixed(0)}%`);
+    setText(amount, partial && label !== 'Kas' && !isPrivat() ? '—' : showCompact(value));
+    setText(percent, isPrivat() ? '•••' : partial ? '—' : `${((value / (wealth || 1)) * 100).toFixed(0)}%`);
   });
   const allocation: Record<string, number> = { Kas: cash, Crypto: frame.by_type.crypto ?? 0, Saham: frame.by_type.saham ?? 0, Reksadana: frame.by_type.reksadana ?? 0 };
   el.querySelectorAll<HTMLElement>('.alloc-bar > span[title]').forEach(segment => {
@@ -102,12 +96,12 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
     const w = frame.wallet_tokens.find((w) => w.symbol === symbol);
     const value = a?.current_value_idr ?? w?.value_idr;
     const price = watch.querySelector('.w-price');
-    if (value != null) setText(price, show(value));
+    if (a || w) setText(price, value != null ? show(value) : 'Belum ada harga');
     const pl = a?.pl_percent ?? w?.pl_percent;
     const plNode = watch.querySelector('.muted > span');
-    if (plNode && pl != null) {
-      setText(plNode, `${isPrivat() ? '•••' : formatPct(pl)} P/L`);
-      plNode.className = pl >= 0 ? 'pos' : 'neg';
+    if (plNode && (a || w)) {
+      setText(plNode, pl == null ? 'P/L belum tersedia' : `${isPrivat() ? '•••' : formatPct(pl)} P/L`);
+      plNode.className = pl == null ? '' : pl >= 0 ? 'pos' : 'neg';
     }
   });
 }
@@ -133,10 +127,19 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
 
   if (location.hash !== routeHash) return;
   if (background) {
-    if (!pf || isScrollActive() || document.querySelector('.modal-back')) return;
+    if (isScrollActive() || document.querySelector('.modal-back')) return;
+    const allocation = Object.fromEntries(dash.allocation.map(({ label, value_idr }) => [label.toLowerCase(), value_idr]));
+    const cash = allocation.kas ?? 0;
     const card = el.querySelector<HTMLElement>('[data-live-cash]');
-    if (card) card.dataset.liveCash = String(dash.allocation.find(a => a.label === 'Kas')?.value_idr ?? 0);
-    applyLiveHome(el, pf);
+    if (card) card.dataset.liveCash = String(cash);
+    applyLiveHome(el, {
+      assets: pf?.assets ?? [],
+      wallet_tokens: pf?.wallet_tokens ?? [],
+      total_value_idr: dash.total_wealth_idr - cash,
+      floating_pl_idr: dash.total_pl_idr,
+      by_type: allocation,
+      valuation_coverage: dash.valuation_coverage ?? pf?.valuation_coverage,
+    });
     el.querySelectorAll<HTMLElement>('[data-acc]').forEach(node => {
       const account = accounts.find(a => String(a.id) === node.dataset.acc);
       if (account) setText(node.querySelector('.a-bal'), show(account.balance_idr));
@@ -159,26 +162,27 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
     .join('');
   const pl = dash.total_pl_idr;
   const coverageNotice = valuationNotice(dash.valuation_coverage);
+  const partial = Boolean(coverageNotice);
 
   const intro = `<div class="dashboard-intro"><div><h1>Ringkasan keuangan</h1></div><a class="overview-link" href="#/portofolio">Lihat portofolio <span aria-hidden="true">↗</span></a></div>`;
   const balanceCard = `
-    <section class="wealth-card" aria-labelledby="networth-label" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
+    <section class="card wealth-card home-worth" aria-labelledby="networth-label" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
       <div class="networth-label" id="networth-label">Kekayaan bersih</div>
-      <div class="big-num">${show(dash.total_wealth_idr)}</div>
-      <div class="wealth-caption"><span class="pill ${pl >= 0 ? 'up' : 'down'}">P/L ${isPrivat() ? '•••' : formatIdr(pl)}</span><span>Berdasarkan modal tercatat</span></div>
+      <div class="big-num">${show(partial ? null : dash.total_wealth_idr)}</div>
+      <div class="wealth-caption"><span class="pill ${partial ? 'muted' : pl >= 0 ? 'up' : 'down'}">P/L ${show(partial ? null : pl)}</span><span>Berdasarkan modal tercatat</span></div>
       <div class="muted" data-valuation-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
     </section>`;
   const allocationCard = `<section class="card allocation-card" aria-labelledby="allocation-title">
     <h2 class="section-heading" id="allocation-title">Alokasi aset</h2>
-    <p class="muted">Porsi dari total kekayaan bersih</p>
-    <div class="alloc-bar" data-allocation-bar aria-hidden="true">${isPrivat() ? '' : sorted.map(({ label, value_idr }, i) =>
+    <p class="muted" data-allocation-caption>${partial ? 'Porsi menunggu valuasi lengkap' : 'Porsi dari total kekayaan bersih'}</p>
+    <div class="alloc-bar" data-allocation-bar aria-hidden="true"${partial ? ' hidden' : ''}>${isPrivat() ? '' : sorted.map(({ label, value_idr }, i) =>
       `<span style="width:${((value_idr / total) * 100).toFixed(1)}%;background:${ALLOC_COLORS[i]}" title="${label}"></span>`).join('')}</div>
     <div class="allocation-ledger">${sorted.map(({ label, value_idr }, i) =>
       `<div class="tile" data-live-allocation="${label}">
         <span class="allocation-key" style="--allocation-color:${ALLOC_COLORS[i]}" aria-hidden="true"></span>
         <span class="t-label">${label === 'Kas' ? 'Kas &amp; akun' : label}</span>
-        <strong class="t-val">${showCompact(value_idr)}</strong>
-        <span class="t-pct">${isPrivat() ? '•••' : `${((value_idr / total) * 100).toFixed(0)}%`}</span>
+        <strong class="t-val">${partial && label !== 'Kas' && !isPrivat() ? '—' : showCompact(value_idr)}</strong>
+        <span class="t-pct">${isPrivat() ? '•••' : partial ? '—' : `${((value_idr / total) * 100).toFixed(0)}%`}</span>
       </div>`).join('')}</div>
   </section>`;
 
@@ -196,16 +200,15 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
     ? '<div class="empty">Aset Anda akan tampil di sini setelah ditambahkan.</div>'
     : watchAssets.map((a) => `<a class="watch-card" data-watch-symbol="${escAttr(a.symbol)}" href="#/portofolio"><div class="row">${coinAvatar(a.symbol, { mint: a.mint, icon: a.icon })}<div><div class="w-sym">${escHtml(a.symbol)}</div><div class="muted">${a.type === 'wallet' ? 'Dari wallet' : escHtml(a.type)}</div></div></div>
         <div class="w-price">${a.value != null ? show(a.value) : 'Belum ada harga'}</div>
-        <div class="muted">${a.pl === null ? 'Modal belum tercatat' : `<span class="${a.pl >= 0 ? 'pos' : 'neg'}">${isPrivat() ? '•••' : formatPct(a.pl)} P/L</span>`}</div></a>`).join('');
+        <div class="muted"><span class="${a.pl == null ? '' : a.pl >= 0 ? 'pos' : 'neg'}">${a.pl == null ? 'P/L belum tersedia' : `${isPrivat() ? '•••' : formatPct(a.pl)} P/L`}</span></div></a>`).join('');
 
-  const trendCard = '<section class="home-trend-card" data-home-trend aria-label="Tren kekayaan bersih"><h2 class="section-heading">Tren kekayaan bersih</h2><p class="muted" role="status">Memuat riwayat harian…</p></section>';
+  const trendCard = '<section class="card home-trend-card" data-home-trend aria-label="Tren kekayaan bersih"><h2 class="section-heading">Tren kekayaan bersih</h2><p class="muted" role="status">Memuat riwayat harian…</p></section>';
   const expenses = dash.expense_by_category.length ? `<section class="card home-expenses"><h2 class="section-heading">Pengeluaran bulan ini</h2>
     <div class="expense-chart">${donut(dash.expense_by_category.map((c, i) => ({ label: c.category, value: c.total_idr, color: PALETTE[i % PALETTE.length] })))}</div></section>` : '';
 
   unmountHomeVisuals(el);
   el.innerHTML = `${intro}<div class="home-grid">
-    <div class="card home-worth">${balanceCard}${trendCard}</div>
-    <div class="home-side">${allocationCard}${sumberDana}</div>
+    ${balanceCard}${allocationCard}${trendCard}${sumberDana}
     <section class="card home-assets"><div class="between"><h2 class="section-heading">Aset terbesar</h2><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="watch-list">${watchHtml}</div></section>
     <section class="card home-recent"><div class="between"><h2 class="section-heading">Transaksi terkini</h2><a class="text-link" href="#/transaksi">Lihat semua ↗</a></div>${recentTx(txs)}</section>
     ${expenses}

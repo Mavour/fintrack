@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
+import Fastify from 'fastify';
 import { expect, it } from 'vitest';
 import { runMigrations } from '../src/server/db/database.js';
-import { getDashboard } from '../src/server/services/dashboardService.js';
+import { getDashboard, getWealthTrend, recordWealthSnapshot } from '../src/server/services/dashboardService.js';
 import { getUnifiedPortfolio } from '../src/server/services/portfolioService.js';
+import { registerPortfolioRoutes } from '../src/server/routes/portfolio.js';
 
 it('reports partial valuation by cause and clears it after data becomes available', () => {
   const db = new Database(':memory:');
@@ -23,4 +25,31 @@ it('reports partial valuation by cause and clears it after data becomes availabl
       UPDATE lp_positions SET unclaimed_fees_usd = 0;`);
     expect(getDashboard(db).valuation_coverage).toEqual({ complete: true, missing_prices: [], missing_fx: false });
   } finally { db.close(); }
+});
+
+it('reports a pending wallet from the portfolio API and retains the prior wealth snapshot', async () => {
+  const db = new Database(':memory:');
+  const app = Fastify();
+  try {
+    runMigrations(db);
+    db.exec("INSERT INTO accounts (name, type, balance_idr) VALUES ('Kas', 'cash', 1000000)");
+    recordWealthSnapshot(db);
+    const before = getWealthTrend(db);
+    db.exec(`INSERT INTO wallets (id, label, address, network_type) VALUES (1, 'Wallet', 'fixture', 'solana');
+      INSERT INTO accounts (name, type, balance_idr) VALUES ('Bank', 'bank', 100000);
+      INSERT INTO meta (key, value) VALUES ('wallet_hash_lp_1', 'fixture');`);
+    const portfolio = getUnifiedPortfolio(db);
+    expect(portfolio.valuation_coverage).toMatchObject({ complete: false, pending_wallets: 1 });
+    expect(getDashboard(db).valuation_coverage).toEqual(portfolio.valuation_coverage);
+    registerPortfolioRoutes(app, db);
+    const response = await app.inject('/api/portfolio');
+    expect(response.statusCode).toBe(200);
+    expect(response.json().valuation_coverage).toEqual(portfolio.valuation_coverage);
+    recordWealthSnapshot(db);
+    expect(getWealthTrend(db)).toEqual(before);
+    db.exec("INSERT INTO meta (key, value) VALUES ('wallet_hash_solana_1', 'fixture')");
+    expect(getDashboard(db).valuation_coverage.complete).toBe(true);
+    recordWealthSnapshot(db);
+    expect(getWealthTrend(db).at(-1)?.total_wealth_idr).toBe(1100000);
+  } finally { await app.close(); db.close(); }
 });

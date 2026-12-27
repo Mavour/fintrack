@@ -99,6 +99,7 @@ export function recordWealthSnapshot(db: Database.Database): void {
       recorded_at TEXT NOT NULL DEFAULT (datetime('now')))`)
       .run();
     const d = getDashboard(db);
+    if (!d.valuation_coverage.complete) return;
     db.prepare(
       `INSERT INTO wealth_history (day, total_wealth_idr, invest_value_idr, cash_idr)
        VALUES (date('now','localtime'), ?, ?, ?)

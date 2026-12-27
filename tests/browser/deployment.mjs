@@ -120,9 +120,12 @@ try {
 
   await page.locator('[data-valuation-coverage]').filter({ hasText: 'Valuasi sebagian' }).waitFor();
   assert.ok(sseClientCount() > 0, 'home should have a live update connection');
-  db.exec("INSERT INTO price_cache (symbol, price_idr, source) VALUES ('RD66', 1000, 'manual'), ('BBCA.JK', 1000, 'manual')");
+  assert.equal(await page.locator('.wealth-card .big-num').textContent(), '—');
+  db.exec(`INSERT INTO price_cache (symbol, price_idr, source) VALUES ('RD66', 1000, 'manual'), ('BBCA.JK', 1000, 'manual');
+    INSERT INTO meta (key, value) VALUES ('wallet_hash_solana_1', 'fixture');`);
   emitLivePortfolio(getUnifiedPortfolio(db, undefined, { readOnly: true }));
   await page.locator('[data-valuation-coverage]').waitFor({ state: 'hidden' });
+  assert.match(await page.locator('.wealth-card .big-num').textContent(), /1\.743\.000/);
 
   await page.goto('/#/portofolio');
   await page.locator('[data-position-tab=lp]').click();

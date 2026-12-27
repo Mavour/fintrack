@@ -23,6 +23,7 @@ export function registerPortfolioRoutes(app: FastifyInstance, db: Database.Datab
     const q = z.object({ type: AssetTypeSchema.optional(), show_all: z.coerce.boolean().optional() }).parse((req as { query: unknown }).query);
     const u = getUnifiedPortfolio(db, q.type);
     return {
+      valuation_coverage: u.valuation_coverage,
       assets: u.assets,
       wallet_tokens: u.wallet_tokens,
       hidden_tokens: u.hidden_tokens,

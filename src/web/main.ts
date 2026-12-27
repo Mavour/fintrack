@@ -1,6 +1,6 @@
 import { animate } from 'motion/mini';
 import { api, ApiError, isApiReadPaused, isTemporaryApiError, rememberApiSnapshot } from './lib/api.js';
-import { todayLong, timeAgo } from './lib/format.js';
+import { fmtDate, todayLong, timeAgo } from './lib/format.js';
 import { escHtml } from './lib/escape.js';
 import { priceStatus, type CachedPrice } from './lib/prices.js';
 import { connectSse } from './lib/sse.js';
@@ -90,12 +90,13 @@ async function refreshPriceBadge(): Promise<void> {
     const [prices, wstatus] = await Promise.all([
       api.get('/api/prices') as Promise<CachedPrice[]>,
       api.get('/api/wallets/status').catch(() => null) as Promise<{
-        health?: { mode?: string }; tiers?: Record<string, TierInfo>;
+        health?: { mode?: string }; tiers?: Record<string, TierInfo>; pending_wallets?: number;
       } | null>,
     ]);
     const st = priceStatus(prices);
     const tiers = wstatus?.tiers;
     const walletMode = wstatus?.health?.mode;
+    const waiting = wstatus?.pending_wallets ? '<span class="badge"><span class="dot"></span>Wallet belum sinkron</span>' : '';
     let inner: string;
     if (tiers) {
       const all = ['price', 'lp', 'solana', 'evm'].every((k) => tierAgeOk(tiers[k]));
@@ -104,13 +105,15 @@ async function refreshPriceBadge(): Promise<void> {
         .filter((x): x is string => !!x)
         .sort()
         .pop() ?? null;
-      inner = all
+      inner = waiting || (all
         ? `<span class="badge live"><span class="dot pulse"></span>Sinkron Live</span>`
         : latest
           ? `<span class="badge"><span class="dot"></span>Tertunda • ${timeAgo(latest)}</span>`
-          : `<span class="badge"><span class="dot"></span>Harga manual<span class="b-detail"> • ${st.detail}</span></span>`;
+          : `<span class="badge"><span class="dot"></span>Harga manual<span class="b-detail"> • ${st.detail}</span></span>`);
       const pop = `<div class="badge-pop-body"><strong>Status sinkron</strong>${tierRow('Harga', tiers.price)}${tierRow('LP Meteora', tiers.lp)}${tierRow('Solana', tiers.solana)}${tierRow('EVM', tiers.evm)}</div>`;
       priceBadgeHtml = `<details class="badge-pop"><summary>${inner}</summary>${pop}</details>`;
+    } else if (waiting) {
+      priceBadgeHtml = waiting;
     } else if (walletMode === 'live') {
       priceBadgeHtml = `<span class="badge live"><span class="dot pulse"></span>Sinkron Live<span class="b-detail"> • wallet</span></span>`;
     } else if (walletMode === 'stale') {
@@ -172,12 +175,12 @@ function renderChrome(authenticated: boolean): void {
     <div class="brand"><span class="logo-box"><img src="/icon.svg?v=2" alt="" width="42" height="42" /></span>
       <span><div class="brand-name">FinTrack</div><div class="brand-sub">${title}</div></span></div>
     <div class="mobile-controls">
-      <div class="mobile-sync" data-sync-badge>${priceBadgeHtml}</div>
       <button class="theme-switch" id="btn-theme" role="switch" aria-checked="${dark}" aria-label="Mode gelap/terang" title="Mode gelap/terang">
         <span class="ts-sun">${icons.sun}</span><span class="ts-knob"></span><span class="ts-moon">${icons.moon}</span>
       </button>
       ${canLogout ? '<button class="btn-ghost btn-logout" id="btn-logout">Keluar</button>' : ''}
-    </div>`;
+    </div>
+    <div class="mobile-sync"><span>Status sinkron</span><div data-sync-badge>${priceBadgeHtml}</div></div>`;
   if (syncOpen) topbar.querySelector('details.badge-pop')?.setAttribute('open', '');
   document.getElementById('btn-theme')?.addEventListener('click', (e) => {
     const next = toggleTheme();
@@ -220,7 +223,7 @@ function renderPagehead(): void {
   }
   pagehead.innerHTML = `
     <div class="page-actions">
-      <div>${h === '#/' ? `<div class="date">${todayLong()}</div>` : `<h1>${TITLES[h]}</h1>`}</div>
+      <div>${h === '#/' ? `<div class="date">${isDesktop() ? todayLong() : fmtDate(new Date().toISOString())}</div>` : `<h1>${TITLES[h]}</h1>`}</div>
       <div class="header-actions">
         <button class="btn-ghost" id="btn-privat" aria-label="Mode Privat" aria-pressed="${isPrivat()}">${isPrivat() ? icons.eyeOff : icons.eye}<span>Privat</span></button>
         <button class="btn-primary" id="btn-record" aria-label="Catat transaksi">${icons.plus}<span>Catat</span></button>
