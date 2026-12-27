@@ -55,8 +55,8 @@ try {
   check('keeps price text nodes', total.firstChild === totalText && price.firstChild === priceText);
   check('updates total wealth and bank balance', total.textContent === formatIdr(3600000) && bank.querySelector('.a-bal').textContent === formatIdr(cash));
   check('updates watched asset values', price.textContent === formatIdr(2500000));
-  const legend = root.querySelector('.allocation-chart');
-  check('updates allocation without rebuilding the chart', !legend || legend.textContent.includes('69%'));
+  const legend = root.querySelector('[data-live-allocation="Crypto"] .t-pct');
+  check('updates allocation without rebuilding the chart', legend?.textContent === '69%');
   check('does not fetch charts or transactions on background sync', !calls.some(url => /wealth\/trend|transactions/.test(url)));
   applyLiveHome(root, frame);
   check('repeated streaming frame makes no structural DOM mutations', observer.takeRecords().length === 0);

@@ -6,17 +6,51 @@ import { escAttr, escHtml } from '../lib/escape.js';
 import { loadWealthTrend } from '../lib/trend.js';
 import { donut, PALETTE, ALLOC_COLORS } from '../components/donut.js';
 import { isDesktop, isPrivat } from '../lib/state.js';
-import { icons } from '../components/icons.js';
 import { coinAvatar } from '../lib/coinIcons.js';
 import { openAddAccountModal } from './accounts.js';
 import type { PortfolioFrame } from './portfolio.js';
 import type { ValuationCoverage } from '../../shared/valuation.js';
 
-const trendCleanup = new WeakMap<HTMLElement, () => void>();
+const homeEffects = new WeakMap<HTMLElement, { stopDonut?: () => void; stopTrend?: () => void }>();
 
-export function unmountHomeTrend(el: HTMLElement): void {
-  trendCleanup.get(el)?.();
-  trendCleanup.delete(el);
+export function unmountHomeVisuals(el: HTMLElement): void {
+  const effects = homeEffects.get(el);
+  effects?.stopDonut?.();
+  effects?.stopTrend?.();
+  homeEffects.delete(el);
+}
+
+function observeExpenseDonut(el: HTMLElement): (() => void) | undefined {
+  const chart = el.querySelector<SVGSVGElement>('.expense-chart svg');
+  if (!chart || isPrivat() || typeof IntersectionObserver !== 'function') return;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduced.matches) return;
+
+  let active = true;
+  const animations: ReturnType<(typeof import('animejs/waapi'))['waapi']['animate']>[] = [];
+  const observer = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.intersectionRatio >= 0.4)) return;
+    observer.disconnect();
+    void import('animejs/waapi').then(({ waapi }) => {
+      if (!active || !chart.isConnected || isPrivat() || reduced.matches) return;
+      chart.querySelectorAll<SVGCircleElement>('circle[stroke-dasharray]').forEach(segment => {
+        const circumference = 2 * Math.PI * segment.r.baseVal.value;
+        const dash = getComputedStyle(segment).strokeDasharray;
+        animations.push(waapi.animate(segment, {
+          strokeDasharray: [`0px, ${circumference}px`, dash],
+          duration: 560,
+          ease: 'out(3)',
+        }));
+      });
+    }).catch(() => {});
+  }, { threshold: 0.4 });
+  observer.observe(chart);
+
+  return () => {
+    active = false;
+    observer.disconnect();
+    animations.forEach(animation => animation.cancel());
+  };
 }
 
 const show = (n: number) => (isPrivat() ? '••••••' : formatIdr(n));
@@ -56,29 +90,11 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
     const value = label === 'Kas' ? cash : frame.by_type[label === 'Crypto' ? 'crypto' : label === 'Saham' ? 'saham' : 'reksadana'] ?? 0;
     const amount = tile.querySelector('.t-val'), percent = tile.querySelector('.t-pct');
     setText(amount, showCompact(value));
-    setText(percent, `${((value / (wealth || 1)) * 100).toFixed(0)}% dari total`);
+    setText(percent, isPrivat() ? '•••' : `${((value / (wealth || 1)) * 100).toFixed(0)}%`);
   });
   const allocation: Record<string, number> = { Kas: cash, Crypto: frame.by_type.crypto ?? 0, Saham: frame.by_type.saham ?? 0, Reksadana: frame.by_type.reksadana ?? 0 };
-  card.querySelectorAll<HTMLElement>('.alloc-bar > span[title]').forEach(segment => {
+  el.querySelectorAll<HTMLElement>('.alloc-bar > span[title]').forEach(segment => {
     segment.style.width = `${(((allocation[segment.title] ?? 0) / (wealth || 1)) * 100).toFixed(1)}%`;
-  });
-  const chart = el.querySelector('.allocation-chart');
-  let offset = 0;
-  chart?.querySelectorAll('svg circle').forEach(circle => {
-    const title = circle.querySelector('title');
-    if (!title) return;
-    const label = title.textContent?.split(':')[0] ?? '';
-    const value = allocation[label] ?? 0;
-    const circumference = 2 * Math.PI * Number(circle.getAttribute('r'));
-    const fraction = value / (wealth || 1);
-    circle.setAttribute('stroke-dasharray', `${(fraction * circumference).toFixed(1)} ${((1 - fraction) * circumference).toFixed(1)}`);
-    circle.setAttribute('stroke-dashoffset', (-offset * circumference).toFixed(1));
-    offset += fraction;
-    setText(title, `${label}: ${show(value)}`);
-  });
-  chart?.querySelectorAll('svg + div > .row').forEach(row => {
-    const label = row.children[1]?.textContent ?? '';
-    setText(row.querySelector('strong'), `${(((allocation[label] ?? 0) / (wealth || 1)) * 100).toFixed(0)}%`);
   });
   el.querySelectorAll<HTMLElement>('[data-watch-symbol]').forEach((watch) => {
     const symbol = watch.dataset.watchSymbol;
@@ -130,13 +146,9 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
 
   const alloc = dash.allocation;
   const total = alloc.reduce((s, a) => s + a.value_idr, 0) || 1;
-  const order = ['Saham', 'Crypto', 'Reksadana', 'Kas'];
-  const sorted = [...alloc].sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
-  const tileFor = (label: string, tileLabel: string) => {
-    const a = alloc.find((x) => x.label === label);
-    const v = a?.value_idr ?? 0;
-    return `<div class="tile" data-live-allocation="${label}"><div class="t-label">${tileLabel}</div><div class="t-val">${showCompact(v)}</div><div class="t-pct">${((v / total) * 100).toFixed(0)}% dari total</div></div>`;
-  };
+  const sorted = ['Kas', 'Crypto', 'Saham', 'Reksadana'].map((label) => ({
+    label, value_idr: alloc.find((a) => a.label === label)?.value_idr ?? 0,
+  }));
 
   const accCards = [...accounts]
     .sort((a, b) => b.balance_idr - a.balance_idr)
@@ -150,16 +162,25 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
 
   const intro = `<div class="dashboard-intro"><div><h1>Ringkasan keuangan</h1></div><a class="overview-link" href="#/portofolio">Lihat portofolio <span aria-hidden="true">↗</span></a></div>`;
   const balanceCard = `
-    <div class="card wealth-card" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
-      <div class="between"><span class="networth-label">Total kekayaan bersih</span><span class="wealth-icon">${icons.wallet}</span></div>
+    <section class="wealth-card" aria-labelledby="networth-label" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
+      <div class="networth-label" id="networth-label">Kekayaan bersih</div>
       <div class="big-num">${show(dash.total_wealth_idr)}</div>
-      <div class="muted" data-valuation-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
       <div class="wealth-caption"><span class="pill ${pl >= 0 ? 'up' : 'down'}">P/L ${isPrivat() ? '•••' : formatIdr(pl)}</span><span>Berdasarkan modal tercatat</span></div>
-      <div class="alloc-bar" role="img" aria-label="Alokasi aset">${sorted.map((a, i) => `<span style="width:${((a.value_idr / total) * 100).toFixed(1)}%;background:${ALLOC_COLORS[i % 4]}" title="${escAttr(a.label)}"></span>`).join('')}</div>
-      <div class="tiles">
-        ${tileFor('Kas', 'Kas & akun')}${tileFor('Crypto', 'Crypto')}${tileFor('Saham', 'Saham')}${tileFor('Reksadana', 'Reksadana')}
-      </div>
-    </div>`;
+      <div class="muted" data-valuation-coverage role="status"${coverageNotice ? '' : ' hidden'}>${escHtml(coverageNotice)}</div>
+    </section>`;
+  const allocationCard = `<section class="card allocation-card" aria-labelledby="allocation-title">
+    <h2 class="section-heading" id="allocation-title">Alokasi aset</h2>
+    <p class="muted">Porsi dari total kekayaan bersih</p>
+    <div class="alloc-bar" data-allocation-bar aria-hidden="true">${isPrivat() ? '' : sorted.map(({ label, value_idr }, i) =>
+      `<span style="width:${((value_idr / total) * 100).toFixed(1)}%;background:${ALLOC_COLORS[i]}" title="${label}"></span>`).join('')}</div>
+    <div class="allocation-ledger">${sorted.map(({ label, value_idr }, i) =>
+      `<div class="tile" data-live-allocation="${label}">
+        <span class="allocation-key" style="--allocation-color:${ALLOC_COLORS[i]}" aria-hidden="true"></span>
+        <span class="t-label">${label === 'Kas' ? 'Kas &amp; akun' : label}</span>
+        <strong class="t-val">${showCompact(value_idr)}</strong>
+        <span class="t-pct">${isPrivat() ? '•••' : `${((value_idr / total) * 100).toFixed(0)}%`}</span>
+      </div>`).join('')}</div>
+  </section>`;
 
   const sumberDana = `
     <div class="card home-accounts">
@@ -177,29 +198,20 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
         <div class="w-price">${a.value != null ? show(a.value) : 'Belum ada harga'}</div>
         <div class="muted">${a.pl === null ? 'Modal belum tercatat' : `<span class="${a.pl >= 0 ? 'pos' : 'neg'}">${isPrivat() ? '•••' : formatPct(a.pl)} P/L</span>`}</div></a>`).join('');
 
-  const trendCard = '<section class="card home-trend-card" data-home-trend aria-label="Tren kekayaan bersih"><h2 class="section-heading">Tren kekayaan bersih</h2><p class="muted" role="status">Memuat riwayat harian…</p></section>';
+  const trendCard = '<section class="home-trend-card" data-home-trend aria-label="Tren kekayaan bersih"><h2 class="section-heading">Tren kekayaan bersih</h2><p class="muted" role="status">Memuat riwayat harian…</p></section>';
+  const expenses = dash.expense_by_category.length ? `<section class="card home-expenses"><h2 class="section-heading">Pengeluaran bulan ini</h2>
+    <div class="expense-chart">${donut(dash.expense_by_category.map((c, i) => ({ label: c.category, value: c.total_idr, color: PALETTE[i % PALETTE.length] })))}</div></section>` : '';
 
-  let html: string;
-  if (isDesktop()) {
-    html = `${intro}<div class="grid12 home-grid home-balanced">
-      <div class="span7">${balanceCard}</div>
-      <div class="span5">${sumberDana}</div>
-      <div class="span12 home-trend">${trendCard}</div>
-      <div class="span4"><div class="card allocation-card"><h2 class="section-heading">Alokasi aset</h2><div class="allocation-chart">${donut(sorted.map((a, i) => ({ label: a.label, value: a.value_idr, color: ALLOC_COLORS[i % 4] })))}</div></div></div>
-      <div class="span6"><div class="card"><div class="between"><div><h2 class="section-heading">Aset terbesar</h2></div><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="grid2">${watchHtml}</div></div></div>
-      <div class="span6"><div class="card"><div class="between"><h2 class="section-heading">Transaksi terkini</h2><a class="text-link" href="#/transaksi">Lihat semua ↗</a></div>${recentTx(txs)}</div></div>
-      ${dash.expense_by_category.length ? `<div class="span12"><div class="card"><h2 class="section-heading">Pengeluaran per kategori</h2><div style="margin-top:14px">${donut(dash.expense_by_category.map((c, i) => ({ label: c.category, value: c.total_idr, color: PALETTE[i % PALETTE.length] })))}</div></div></div>` : ''}
-    </div>`;
-  } else {
-    html = `${intro}${balanceCard}${sumberDana}
-      <div class="card"><div class="between"><h2 class="section-heading">Aset terbesar</h2><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="grid2">${watchHtml}</div></div>
-      ${trendCard}
-      ${dash.expense_by_category.length ? `<div class="card"><strong>Pengeluaran bulan ini</strong><div style="margin-top:8px">${donut(dash.expense_by_category.map((c, i) => ({ label: c.category, value: c.total_idr, color: PALETTE[i % PALETTE.length] })))}</div></div>` : ''}
-      <div class="card"><div class="between"><strong>Transaksi terkini</strong><a href="#/transaksi">Semua</a></div>${recentTx(txs)}</div>`;
-  }
-
-  unmountHomeTrend(el);
-  el.innerHTML = html;
+  unmountHomeVisuals(el);
+  el.innerHTML = `${intro}<div class="home-grid">
+    <div class="card home-worth">${balanceCard}${trendCard}</div>
+    <div class="home-side">${allocationCard}${sumberDana}</div>
+    <section class="card home-assets"><div class="between"><h2 class="section-heading">Aset terbesar</h2><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="watch-list">${watchHtml}</div></section>
+    <section class="card home-recent"><div class="between"><h2 class="section-heading">Transaksi terkini</h2><a class="text-link" href="#/transaksi">Lihat semua ↗</a></div>${recentTx(txs)}</section>
+    ${expenses}
+  </div>`;
+  const effects = { stopDonut: observeExpenseDonut(el), stopTrend: undefined as (() => void) | undefined };
+  homeEffects.set(el, effects);
 
   el.querySelectorAll('[data-add-acc]').forEach(
     (b) => ((b as HTMLElement).onclick = () => openAddAccountModal(() => renderHome(el))),
@@ -212,7 +224,7 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
   try {
     const { mountWealthChart } = await import('../components/wealthChart.js');
     if (location.hash === routeHash && el.contains(host)) {
-      trendCleanup.set(el, mountWealthChart(host, trend));
+      effects.stopTrend = mountWealthChart(host, trend);
     }
   } catch {
     const status = host.querySelector('[role="status"]');

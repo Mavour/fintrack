@@ -39,7 +39,7 @@ export function applyTheme(t: Theme): void {
     localStorage.setItem('fintrack-theme', t);
   } catch { /* private mode */ }
   const meta = document.querySelector('meta[name="theme-color"]');
-  meta?.setAttribute('content', t === 'dark' ? '#0a0f22' : '#2b5cff');
+  meta?.setAttribute('content', t === 'dark' ? '#090b0e' : '#f1f3ee');
 }
 
 export function toggleTheme(): Theme {

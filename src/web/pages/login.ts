@@ -11,17 +11,11 @@ export async function renderLogin(el: HTMLElement): Promise<void> {
   el.innerHTML = `<div class="login-screen">
     <div class="login-hero">
       <span class="logo-box login-logo"><img src="/icon.svg?v=2" alt="" width="76" height="76" /></span>
-      <h1 class="login-title">Fin<em>Track</em></h1>
-      <p class="muted login-sub">Satu tempat untuk kas, investasi, dan tujuan keuangan Anda.</p>
-      <div class="login-points">
-        <span class="pill up">Read-only wallet</span>
-        <span class="pill up">Ringkasan investasi</span>
-        <span class="pill up">Akses pribadi</span>
-      </div>
+      <h1 class="login-title">FinTrack</h1>
+      <p class="login-sub">Catat transaksi dan pantau kekayaan bersih Anda</p>
     </div>
     <div class="login-side"><div class="card login-card">
-      <div class="eyebrow">FinTrack • Dompet Saya</div>
-      <h2 style="margin:6px 0 4px">${me.needsSetup ? 'Buat kode akses' : 'Masuk dashboard'}</h2>
+      <h2 style="margin:6px 0 4px">${me.needsSetup ? 'Buat kode akses' : 'Masuk ke FinTrack'}</h2>
       <p class="muted" style="margin-top:0">${me.needsSetup ? 'Pengaturan pertama kali (min. 6 karakter).' : 'Masukkan kode akses untuk membuka dashboard.'}</p>
       <label for="pw" class="muted">Kode akses</label>
       <div class="login-pwrow">
@@ -29,8 +23,7 @@ export async function renderLogin(el: HTMLElement): Promise<void> {
         <button class="btn-ghost" id="pw-toggle" type="button" aria-label="Tampilkan kode">Lihat</button>
       </div>
       <div class="login-err" id="pw-err" role="alert"></div>
-      <button class="btn-primary" id="go">${me.needsSetup ? 'Simpan & Masuk' : 'Buka Dashboard'}</button>
-      <p class="muted login-foot">Ruang pribadi untuk keuangan Anda.</p>
+      <button class="btn-primary" id="go">${me.needsSetup ? 'Simpan & Masuk' : 'Masuk'}</button>
     </div></div>
   </div>`;
   const pw = document.getElementById('pw') as HTMLInputElement;

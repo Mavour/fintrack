@@ -1,3 +1,4 @@
+import { animate } from 'motion/mini';
 import { api } from '../lib/api.js';
 import { postFinance } from '../lib/financeRequests.js';
 import { patchContent, renderContent } from '../lib/patchContent.js';
@@ -173,7 +174,7 @@ function usdNote(v: number | null, isCrypto: boolean): string {
 }
 
 export async function renderPortfolio(el: HTMLElement, background = false): Promise<void> {
-  const routeHash = background ? location.hash : '';
+  const routeHash = location.hash;
   const renderId = ++portfolioRenderId;
   const openPanels = new Set([...el.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')].map((d) => d.dataset.panel));
   // Tanpa kedip: skeleton hanya saat pertama (konten lama dipertahankan saat refresh SSE).
@@ -218,7 +219,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
 
   const summaryCard = `
     <div class="card portfolio-summary">
-      <div class="between"><span class="eyebrow">Total investasi</span><span class="portfolio-mark" aria-hidden="true">↗</span></div>
+      <div class="between"><span class="eyebrow">Total investasi</span></div>
       <div class="big-num" data-live-total>${show(data.total_value_idr)}</div>
       <span data-live-total-pl class="pill ${data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L all-time ${isPrivat() ? '•••' : formatIdr(data.floating_pl_idr)}</span>
       <div class="crypto-breakdown" aria-label="Rincian aset kripto">
@@ -229,13 +230,12 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
         ${lpFees > 0 ? `<div class="muted" style="font-size:11px">Fees LP ${show(lpFees)} sudah termasuk, tidak ditambahkan lagi.</div>` : ''}
       </div>
       <details class="risk-disclosure" data-panel="risk" ${openPanels.has('risk') ? 'open' : ''}><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
-        <div class="eyebrow" style="margin-bottom:8px">Alokasi profil risiko</div>
-        <div class="alloc-bar" style="background:var(--border)">${riskRows.map(([, , v, c]) => `<span style="width:${((v / tv) * 100).toFixed(1)}%;background:${c}"></span>`).join('')}</div>
+        ${isPrivat() ? '' : `<div class="alloc-bar" style="background:var(--border)">${riskRows.map(([, , v, c]) => `<span style="width:${((v / tv) * 100).toFixed(1)}%;background:${c}"></span>`).join('')}</div>`}
         ${riskRows.map(([risk, label, v, c]) => `<div class="row muted" style="justify-content:space-between;font-size:12.5px"><span><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${c};margin-right:6px"></span>${risk} (${label})</span><strong>${isPrivat() ? '•••' : formatIdr(v)}</strong></div>`).join('')}
       </div></details>
     </div>`;
 
-  const chips = `<div class="chips" role="tablist" aria-label="Filter jenis aset">${['Semua', 'Crypto', 'Saham', 'Reksadana'].map((c) => `<button class="chip ${filter === c ? 'active' : ''}" data-f="${c}" role="tab" aria-selected="${filter === c}">${c}${c === 'Semua' || c === 'Crypto' ? '' : ` (${counts(c)})`}</button>`).join('')}</div>`;
+  const chips = `<div class="chips" role="group" aria-label="Filter jenis aset">${['Semua', 'Crypto', 'Saham', 'Reksadana'].map((c) => `<button class="chip ${filter === c ? 'active' : ''}" data-f="${c}" aria-pressed="${filter === c}">${c}${c === 'Semua' || c === 'Crypto' ? '' : ` (${counts(c)})`}</button>`).join('')}</div>`;
 
   const symOf = (r: { k: 'm'; a: AssetV } | { k: 'w'; w: WalletTokenV }): string =>
     r.k === 'm' ? r.a.symbol : r.w.symbol;
@@ -258,7 +258,14 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const asetTotalIdr = spotSorted.reduce((s, r) => s + valOf(r), 0);
   const asetTotalUsd = spotSorted.reduce(
     (s, r) => s + (r.k === 'm' ? (r.a.current_value_usd ?? 0) : (r.w.value_usd ?? 0)), 0);
-  const asetSummary = `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${show(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatUsd(asetTotalUsd)}</div>`}</span></div><p class="muted" style="font-size:11px;margin:6px 0">LP dan limit order termasuk total aset kripto di atas; rinciannya ada di bagian tersendiri.</p>`;
+  const asetSummary = filter === 'Crypto'
+    ? `<div class="crypto-breakdown" aria-label="Hasil filter Crypto">
+      <div class="between"><strong>Total Crypto</strong><strong data-live-crypto>${show(byTypeVal('crypto'))}</strong></div>
+      <div class="between muted"><span>Token &amp; staking</span><strong data-live-direct>${show(cryptoDirectValue)}</strong></div>
+      <div class="between"><button class="btn-ghost" type="button" data-open-position="lp">Posisi LP</button><strong>${show(lpValue)}</strong></div>
+      <div class="between"><button class="btn-ghost" type="button" data-open-position="orders">Limit order &amp; DeFi</button><strong>${show(defiTotalIdr)}</strong></div>
+      </div>`
+    : `<div class="between wrap" style="margin:8px 0 4px"><span class="muted">Subtotal aset langsung (${spotSorted.length} aset)</span><span style="text-align:right"><strong data-live-subtotal>${show(asetTotalIdr)}</strong>${isPrivat() ? '' : `<div class="muted" data-live-subusd>${formatUsd(asetTotalUsd)}</div>`}</span></div>`;
   // Bukti live-update: umur harga termuda di daftar (halaman refresh otomatis via SSE tiap ada perubahan).
   const newestPriceAt = spotSorted
     .filter((r) => r.k === 'm' && r.a.price_fetched_at)
@@ -280,10 +287,10 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   const withBuyPrice = (r: { k: 'm'; a: AssetV } | { k: 'w'; w: WalletTokenV }): boolean =>
     r.k === 'm' ? r.a.total_cost_idr != null || r.a.avg_buy_price_idr > 0 : r.w.has_cost;
   const buttons =
-    `<button class="btn-primary record-fab" id="btn-add">+ Tambah Aset</button>
+    `<button class="btn-primary" id="btn-add">+ Tambah aset</button>
      <button class="btn-ghost" id="btn-sync">Perbarui Harga</button>
-     <button class="btn-ghost" id="btn-withdraw">Withdraw</button>
-     <button class="btn-ghost" id="btn-privat" aria-pressed="${isPrivat()}">${isPrivat() ? 'Tampilkan' : 'Privat'}</button>`;
+     <button class="btn-ghost" id="btn-withdraw">Tarik dana</button>
+     <button class="btn-ghost" id="btn-privat" aria-label="Mode Privat" aria-pressed="${isPrivat()}">Privat</button>`;
   const analysis = shown.some(withBuyPrice)
     ? `<div class="card"><strong>Analisis Keuntungan</strong>
       <div class="between" style="margin-top:10px"><span class="muted">Laba mengambang</span><strong class="${data.floating_pl_idr >= 0 ? 'pos' : 'neg'}">${show(data.floating_pl_idr)}</strong></div>
@@ -316,7 +323,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
       </div>`;
     }).join('')}
   </div>`;
-  // Independent position panels: the asset-type filter only affects the asset list.
+  // The crypto filter uses portfolio totals and reuses the position panels for details.
   // A wallet API outage leaves the overall portfolio summary visible.
   let lpResult: { content: string; status: string; count: number };
   try {
@@ -341,30 +348,43 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     { key: 'lp', label: 'LP', count: lpResult.count },
     { key: 'orders', label: 'Limit Order', count: defiList.length },
   ];
-  if (renderId !== portfolioRenderId) return;
+  if (renderId !== portfolioRenderId || location.hash !== routeHash) return;
   if (background && (isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back'))) return;
   renderContent(el, `<div class="portfolio-workspace">
-    <div class="portfolio-actions"><span class="muted">Ringkasan seluruh investasi</span><div class="row">${buttons}</div></div>
+    <div class="portfolio-actions"><h1>Portofolio</h1><div class="row">${buttons}</div></div>
     ${summaryCard}
     <div class="portfolio-tools"><details class="card portfolio-insights" data-panel="insights" ${openPanels.has('insights') ? 'open' : ''}>
       <summary><span><strong>Analisis portofolio</strong><span class="muted">Komposisi dan tren investasi</span></span><span class="detail-toggle" aria-hidden="true">⌄</span></summary>
       <div class="insights-grid">${compDonut}${trendCard}${analysis}</div>
     </details>
     ${lpResult.status}</div>
-    <div class="position-tabs" role="tablist" aria-label="Posisi portofolio">${tabs.map((t) => `<button id="tab-${t.key}" data-position-tab="${t.key}" role="tab" aria-controls="panel-${t.key}" aria-selected="${positionTab === t.key}" tabindex="${positionTab === t.key ? 0 : -1}">${t.label}<span>${t.count}</span></button>`).join('')}</div>
+    <div class="position-tabs" data-slot="tabs-list" role="tablist" aria-label="Posisi portofolio">${tabs.map((t) => `<button id="tab-${t.key}" data-position-tab="${t.key}" data-slot="tabs-trigger" role="tab" aria-controls="panel-${t.key}" aria-selected="${positionTab === t.key}" tabindex="${positionTab === t.key ? 0 : -1}">${t.label}<span>${t.count}</span><i class="position-marker" aria-hidden="true"></i></button>`).join('')}</div>
     <section id="panel-assets" role="tabpanel" aria-labelledby="tab-assets" ${positionTab !== 'assets' ? 'hidden' : ''}>${assetsPanel}</section>
     <section id="panel-lp" role="tabpanel" aria-labelledby="tab-lp" ${positionTab !== 'lp' ? 'hidden' : ''}>${lpResult.content}</section>
     <section id="panel-orders" role="tabpanel" aria-labelledby="tab-orders" ${positionTab !== 'orders' ? 'hidden' : ''}>${defiSection}</section>
   </div>`, background);
+  el.removeAttribute('data-private-refresh');
   if (!background) el.querySelectorAll<HTMLDetailsElement>('details[data-panel]').forEach((d) => { d.open = openPanels.has(d.dataset.panel); });
   const tabButtons = [...el.querySelectorAll<HTMLButtonElement>('[data-position-tab]')];
+  let markerAnimation: ReturnType<typeof animate> | undefined;
   const selectTab = (button: HTMLButtonElement): void => {
+    const previous = tabButtons.find(t => t.getAttribute('aria-selected') === 'true');
+    if (previous === button) return;
+    markerAnimation?.cancel();
     positionTab = button.dataset.positionTab as typeof positionTab;
     for (const t of tabButtons) {
       const selected = t === button;
       t.setAttribute('aria-selected', String(selected)); t.tabIndex = selected ? 0 : -1;
       const panel = document.getElementById(`panel-${t.dataset.positionTab}`);
       if (panel) panel.hidden = !selected;
+    }
+    if (previous && !isPrivat() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const marker = button.querySelector<HTMLElement>('.position-marker')!;
+      const shift = previous.offsetLeft - button.offsetLeft;
+      const scale = previous.offsetWidth / button.offsetWidth;
+      markerAnimation = animate(marker, {
+        transform: [`translateX(${shift}px) scaleX(${scale})`, 'none'],
+      }, { duration: 0.18, ease: 'easeOut' });
     }
   };
   tabButtons.forEach((button, i) => {
@@ -378,6 +398,14 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
       else if (e.key === 'End') index = tabButtons.length - 1;
       else return;
       e.preventDefault(); selectTab(tabButtons[index]); tabButtons[index].focus();
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>('[data-open-position]').forEach(button => {
+    button.onclick = () => {
+      const tab = tabButtons.find(tab => tab.dataset.positionTab === button.dataset.openPosition);
+      if (!tab) return;
+      selectTab(tab);
+      tab.focus();
     };
   });
 
@@ -417,7 +445,19 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     }
   };
   document.getElementById('btn-add')!.onclick = () => openAssetForm(el);
-  el.querySelector<HTMLButtonElement>('#btn-privat')!.onclick = () => { togglePrivat(); void renderPortfolio(el); };
+  el.querySelector<HTMLButtonElement>('#btn-privat')!.onclick = async () => {
+    markerAnimation?.cancel();
+    togglePrivat();
+    el.setAttribute('data-private-refresh', '');
+    try {
+      await renderPortfolio(el);
+    } catch {
+      if (location.hash !== routeHash) return;
+      el.innerHTML = '<div class="card card-error" role="alert">Portofolio gagal dimuat <button class="btn-ghost">Coba lagi</button></div>';
+      el.querySelector('button')!.onclick = () => void renderPortfolio(el);
+    }
+    el.querySelector<HTMLButtonElement>('#btn-privat')?.focus({ preventScroll: true });
+  };
   document.getElementById('btn-withdraw')!.onclick = () => openWithdrawalForm(el);
   bindRowEdit(el);
   bindTrendHover(el);
@@ -470,7 +510,7 @@ function assetTable(rows: assetRow[]): string {
       <td>${assetCell(r)}</td>
       <td><span class="type-chip">${typeLabel(a.type)}</span></td>
       <td style="text-align:right">${escHtml(a.qty)}</td>
-      <td data-live-price style="text-align:right">${assetPrice(a)}${a.price_date ? `<div class="muted">${escHtml(a.price_date)}${a.is_stale ? ' · harga lama' : ''}</div>` : ''}${a.type === 'crypto' && a.current_price_usd != null ? `<div class="muted">${formatUsd(a.current_price_usd)}</div>` : ''}</td>
+      <td data-live-price style="text-align:right">${assetPrice(a)}${a.price_date ? `<div class="muted">${escHtml(a.price_date)}${a.is_stale ? ' · harga lama' : ''}</div>` : ''}${usdNote(a.current_price_usd, a.type === 'crypto')}</td>
       <td data-live-value style="text-align:right"><strong>${a.current_value_idr != null ? show(a.current_value_idr) : '—'}</strong>${a.type === 'crypto' && a.current_value_usd != null ? `<div class="muted">${formatUsd(a.current_value_usd)}</div>` : ''}</td>
       <td data-live-pl style="text-align:right">${a.type !== 'crypto' ? '<div class="muted">P/L total</div>' : ''}${plCell(a.pl_idr, a.pl_percent)}${dailyPl(a)}</td>
     </tr>`;

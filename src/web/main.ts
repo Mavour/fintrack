@@ -1,3 +1,4 @@
+import { animate } from 'motion/mini';
 import { api, ApiError, isApiReadPaused, isTemporaryApiError, rememberApiSnapshot } from './lib/api.js';
 import { todayLong, timeAgo } from './lib/format.js';
 import { escHtml } from './lib/escape.js';
@@ -6,7 +7,7 @@ import { connectSse } from './lib/sse.js';
 import { isDesktop, isPrivat, togglePrivat, getTheme, toggleTheme, applyTheme, getAuthed, setAuthed } from './lib/state.js';
 import { icons } from './components/icons.js';
 import type { TxAccountRef } from './components/modal.js';
-import { renderHome, applyLiveHome, unmountHomeTrend } from './pages/home.js';
+import { renderHome, applyLiveHome, unmountHomeVisuals } from './pages/home.js';
 import { renderPortfolio, applyLivePortfolio, type PortfolioFrame } from './pages/portfolio.js';
 import { invalidateTxCache, openNewTransaction, renderTransactions } from './pages/transactions.js';
 import { renderAccounts } from './pages/accounts.js';
@@ -22,6 +23,11 @@ const bottomnav = document.getElementById('bottomnav')!;
 const topbar = document.getElementById('topbar')!;
 const pagehead = document.getElementById('pagehead')!;
 const app = document.getElementById('app')!;
+document.querySelector('.skip-link')?.addEventListener('click', (event) => {
+  event.preventDefault();
+  app.focus();
+  app.scrollIntoView({ block: 'start' });
+});
 const delayNote = document.createElement('div');
 delayNote.className = 'data-delay-note muted';
 delayNote.setAttribute('role', 'status');
@@ -49,6 +55,15 @@ const TITLES: Record<string, string> = {
   '#/kelola/kpr/simulasi': 'Simulasi KPR',
   '#/masuk': 'Masuk',
 };
+const motionAllowed = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let pageAnimation: ReturnType<typeof animate> | undefined;
+let allocationAnimation: ReturnType<(typeof import('animejs/waapi'))['waapi']['animate']> | undefined;
+
+function showRouteError(error: Error): void {
+  app.innerHTML = `<section class="card card-error" data-slot="alert"><h2 class="section-heading" role="alert">Halaman gagal dimuat</h2>
+    <p class="muted">${escHtml(error.message)}</p><button class="btn-ghost">Coba lagi</button></section>`;
+  app.querySelector('button')!.onclick = () => void route();
+}
 
 let priceBadgeHtml = `<span class="badge"><span class="dot"></span>Memuat harga…</span>`;
 
@@ -122,6 +137,7 @@ function renderChrome(authenticated: boolean): void {
   const syncOpen = topbar.querySelector('details.badge-pop')?.hasAttribute('open');
   const h = location.hash.split('?')[0] || '#/';
   const desktop = isDesktop();
+  const active = (hash: string) => h === hash || (hash === '#/kelola' && h.startsWith('#/kelola/'));
   // Tombol Keluar hanya bila benar-benar punya sesi (bukan sekadar bukan di #/masuk).
   const canLogout = authenticated && h !== '#/masuk';
   if (desktop) {
@@ -130,20 +146,19 @@ function renderChrome(authenticated: boolean): void {
     sidebar.style.display = 'flex';
     sidebar.innerHTML = `
       <div class="side-logo"><span class="logo-box"><img src="/icon.svg?v=2" alt="" width="42" height="42" /></span>
-        <span><div class="brand-name">FinTrack</div><div class="brand-sub">Personal finance</div></span></div>
-      <nav>${NAV.map((l) => `<a href="${l.hash}" ${h === l.hash ? 'aria-current="page"' : ''} class="${h === l.hash || (h === '' && l.hash === '#/') ? 'active' : ''}">${l.icon}<span>${l.label}</span><span class="nav-arrow" aria-hidden="true">↗</span></a>`).join('')}</nav>
-      <div class="side-foot"><div class="side-profile"><span class="profile-avatar">${icons.wallet}</span><div><strong>Ruang pribadi</strong><div class="muted">Dompet Saya</div></div></div>${canLogout ? '<button class="btn-ghost btn-logout" id="btn-logout">Keluar</button>' : ''}</div>`;
+        <span><div class="brand-name">FinTrack</div><div class="brand-sub">Dompet Saya</div></span></div>
+      <nav aria-label="Halaman">${NAV.map((l) => `<a href="${l.hash}" ${active(l.hash) ? 'aria-current="page" class="active"' : ''}>${l.icon}<span>${l.label}</span></a>`).join('')}</nav>
+      ${canLogout ? '<div class="side-foot"><button class="btn-ghost btn-logout" id="btn-logout">Keluar</button></div>' : ''}`;
   } else {
     sidebar.innerHTML = '';
     sidebar.style.display = 'none';
     bottomnav.style.display = 'flex';
     bottomnav.innerHTML = NAV.map(
-      (l) => `<a href="${l.hash}" class="${h === l.hash || (h === '' && l.hash === '#/') ? 'active' : ''}">${l.icon}<span>${l.label}</span></a>`,
+      (l) => `<a href="${l.hash}" ${active(l.hash) ? 'aria-current="page" class="active"' : ''}>${l.icon}<span>${l.label}</span></a>`,
     ).join('');
   }
   const title = TITLES[h] ?? 'Beranda';
   const dark = getTheme() === 'dark';
-  // Mobile controls stay visible; the second header row holds sync status.
   topbar.innerHTML = desktop
     ? `
     <div><div class="tb-title">${title}</div><div class="tb-date">${todayLong()}</div></div>
@@ -157,12 +172,12 @@ function renderChrome(authenticated: boolean): void {
     <div class="brand"><span class="logo-box"><img src="/icon.svg?v=2" alt="" width="42" height="42" /></span>
       <span><div class="brand-name">FinTrack</div><div class="brand-sub">${title}</div></span></div>
     <div class="mobile-controls">
+      <div class="mobile-sync" data-sync-badge>${priceBadgeHtml}</div>
       <button class="theme-switch" id="btn-theme" role="switch" aria-checked="${dark}" aria-label="Mode gelap/terang" title="Mode gelap/terang">
         <span class="ts-sun">${icons.sun}</span><span class="ts-knob"></span><span class="ts-moon">${icons.moon}</span>
       </button>
       ${canLogout ? '<button class="btn-ghost btn-logout" id="btn-logout">Keluar</button>' : ''}
-    </div>
-    <div class="mobile-sync"><span>Status sinkron</span><div data-sync-badge>${priceBadgeHtml}</div></div>`;
+    </div>`;
   if (syncOpen) topbar.querySelector('details.badge-pop')?.setAttribute('open', '');
   document.getElementById('btn-theme')?.addEventListener('click', (e) => {
     const next = toggleTheme();
@@ -194,28 +209,32 @@ function renderPagehead(): void {
     pagehead.innerHTML = '';
     return;
   }
-  const desktop = isDesktop();
   if (h.startsWith('#/kelola/kpr') || h === '#/portofolio') {
     pagehead.replaceChildren();
     pagehead.style.display = 'none';
     return;
   }
   if (h === '#/kelola') {
-    pagehead.innerHTML = `<div class="kpr-toolbar">${desktop ? '' : `<span class="date">${todayLong()}</span>`}<a class="kpr-entry" href="#/kelola/kpr">${icons.bank} KPR</a></div>`;
+    pagehead.innerHTML = `<div class="kpr-toolbar"><h1>Kelola keuangan</h1><a class="kpr-entry" href="#/kelola/kpr">${icons.bank} KPR</a></div>`;
     return;
   }
   pagehead.innerHTML = `
-    <div class="between" style="width:100%">
-      <div>${desktop ? '' : `<div class="date">${todayLong()}</div>`}</div>
+    <div class="page-actions">
+      <div>${h === '#/' ? `<div class="date">${todayLong()}</div>` : `<h1>${TITLES[h]}</h1>`}</div>
       <div class="header-actions">
-        <button class="btn-ghost" id="btn-privat" aria-pressed="${isPrivat()}">${isPrivat() ? 'Tampilkan' : 'Privat'}</button>
-        ${desktop ? `<button class="btn-primary" id="btn-record">+ Catat Transaksi</button>` : ''}
+        <button class="btn-ghost" id="btn-privat" aria-label="Mode Privat" aria-pressed="${isPrivat()}">${isPrivat() ? icons.eyeOff : icons.eye}<span>Privat</span></button>
+        <button class="btn-primary" id="btn-record" aria-label="Catat transaksi">${icons.plus}<span>Catat</span></button>
       </div>
-    </div>${desktop ? '' : `<button class="btn-primary record-fab" id="btn-record" aria-label="Catat transaksi">${icons.plus}<span>Catat</span></button>`}`;
+    </div>`;
   document.getElementById('btn-privat')!.onclick = () => {
+    pageAnimation?.cancel();
+    allocationAnimation?.cancel();
     togglePrivat();
+    if (h === '#/') unmountHomeVisuals(app);
+    app.replaceChildren();
     renderPagehead();
-    route();
+    document.getElementById('btn-privat')?.focus({ preventScroll: true });
+    void route(false, false);
   };
   document.getElementById('btn-record')!.onclick = () => openQuickTx('expense');
 }
@@ -232,11 +251,11 @@ async function openQuickTx(kind: string): Promise<void> {
   }
 }
 
-async function route(background = false): Promise<void> {
+async function route(background = false, refreshChrome = true): Promise<void> {
 
   const currentRoute = location.hash.split('?')[0] || '#/';
   if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute.startsWith('#/kelola'))) return;
-  if (!background && currentRoute !== '#/') unmountHomeTrend(app);
+  if (!background && currentRoute !== '#/') unmountHomeVisuals(app);
   if (app.querySelector('[data-kpr]') && !currentRoute.startsWith('#/kelola/kpr')) app.replaceChildren();
   // Status sesi dicek sekali (cache); login/logout/401 me-reset cache.
   if (getAuthed() === null) {
@@ -267,17 +286,21 @@ async function route(background = false): Promise<void> {
     try {
       await renderLogin(app);
     } catch (e) {
-      app.textContent = '';
-      const card = document.createElement('div');
-      card.className = 'card empty';
-      card.textContent = `Gagal memuat: ${(e as Error).message}`;
-      app.appendChild(card);
+      showRouteError(e as Error);
     }
+    delete app.dataset.loadedRoute;
     return;
   }
   topbar.style.display = '';
   pagehead.style.display = '';
-  if (!background) {
+  const changedPage = app.dataset.loadedRoute !== h;
+  if (!background && changedPage) {
+    pageAnimation?.cancel();
+    allocationAnimation?.cancel();
+    app.innerHTML = '<div class="card route-feedback" role="status"><div>Memuat halaman…</div><div class="skeleton"></div><div class="skeleton"></div></div>';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  if (!background && refreshChrome) {
     renderChrome(getAuthed() === true);
     renderPagehead();
   }
@@ -288,18 +311,25 @@ async function route(background = false): Promise<void> {
     else if (h === '#/kelola/kpr' || h === '#/kelola/kpr/simulasi') await (await import('./pages/kpr.js')).renderKpr(app, h);
     else if (h === '#/kelola') await renderFinance(app);
     else await renderHome(app, background);
+    if ((location.hash.split('?')[0] || '#/') !== h) return;
     app.dataset.loadedRoute = h;
+    if (!background && changedPage && !isPrivat() && motionAllowed()) {
+      pageAnimation = animate(app, { opacity: [0.55, 1] }, { duration: 0.18, ease: 'easeOut' });
+      const bar = app.querySelector<HTMLElement>('[data-allocation-bar]');
+      if (bar?.childElementCount) void import('animejs/waapi').then(({ waapi }) => {
+        if (!bar.isConnected || isPrivat() || !motionAllowed()) return;
+        allocationAnimation = waapi.animate(bar, {
+          clipPath: ['inset(0 100% 0 0)', 'inset(0 0% 0 0)'], duration: 300, ease: 'out(3)',
+        });
+      }).catch(() => {});
+    }
   } catch (e) {
     if (background) return; // Keep the last usable screen when a background read fails.
     if (isTemporaryApiError(e)) {
       if (app.dataset.loadedRoute !== h) app.innerHTML = '<div class="card empty">Menunggu pembaruan data. Akan dimuat otomatis setelah koneksi tersedia.</div>';
       return;
     }
-    app.textContent = '';
-    const card = document.createElement('div');
-    card.className = 'card empty';
-    card.textContent = `Gagal memuat: ${(e as Error).message}`;
-    app.appendChild(card);
+    if ((location.hash.split('?')[0] || '#/') === h) showRouteError(e as Error);
   }
 }
 
@@ -389,6 +419,7 @@ async function checkAppUpdate(): Promise<void> {
     if (cur.includes(entry)) return;
     const bar = document.createElement('div');
     bar.className = 'update-bar';
+    bar.dataset.slot = 'toast';
     bar.innerHTML = `<span role="status">Versi baru tersedia — muat ulang untuk tampilan terbaru.</span><button class="btn-primary" id="btn-update">Muat ulang</button>`;
     document.body.appendChild(bar);
     const button = bar.querySelector('button')!;

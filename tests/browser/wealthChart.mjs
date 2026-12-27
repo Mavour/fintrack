@@ -21,6 +21,23 @@ try {
   browser = await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
   const page = await browser.newPage({ baseURL: url, serviceWorkers: 'block', viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(6000);
+  await page.route('**/api/dashboard?*', async route => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const data = await response.json();
+    data.expense_by_category = [{ category: 'Belanja', total_idr: 220000 }, { category: 'Transport', total_idr: 80000 }];
+    await route.fulfill({ response, json: data });
+  });
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.matches('.expense-chart circle[stroke-dasharray]') && args[0]?.strokeDasharray != null) {
+        const root = document.documentElement;
+        root.dataset.donutAnimations = String(Number(root.dataset.donutAnimations ?? 0) + 1);
+      }
+      return animate.apply(this, args);
+    };
+  });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/#/');
@@ -38,8 +55,18 @@ try {
   await page.keyboard.press('ArrowRight');
   await history.locator('.recharts-tooltip-wrapper').getByText(/Rp/).waitFor();
 
+  const expenses = page.locator('.expense-chart');
+  const donut = expenses.locator('svg');
+  await donut.waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-donut-animations'), null);
+  await donut.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.documentElement.dataset.donutAnimations === '2');
+  assert.match(await expenses.textContent(), /73%/);
+  assert.match(await expenses.textContent(), /27%/);
+
   await page.locator('#btn-privat').click();
   await history.getByText('Grafik disembunyikan dalam mode privat').waitFor();
+  assert.equal(await donut.count(), 0);
   assert.equal(await plot.count(), 0);
   assert.doesNotMatch(await history.textContent(), /3\.250\.000/);
   await page.locator('#btn-privat').click();
@@ -52,13 +79,15 @@ try {
   const bounds = await plot.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
   assert.equal(await history.locator('.wealth-trend-plot').evaluate((el) => getComputedStyle(el.parentElement).opacity), '1');
+  await donut.scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('html').getAttribute('data-donut-animations'), null);
 
   db.prepare('DELETE FROM wealth_history WHERE day <> ?').run(today);
   await page.reload();
   await history.getByText('Grafik tersedia setelah ada dua snapshot harian').waitFor();
   assert.equal(await plot.count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS wealth chart, keyboard tooltip, privacy, narrow viewport, reduced motion and empty state');
+  console.log('PASS wealth chart, viewport-triggered expense animation, keyboard tooltip, privacy, narrow viewport, reduced motion and empty state');
 } finally {
   await browser?.close();
   await app.close();

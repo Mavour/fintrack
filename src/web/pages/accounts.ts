@@ -96,22 +96,22 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
   }
   if (background && (isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back'))) return;
   renderContent(el, `
-  <div class="card">
-    <div class="between"><div><span class="eyebrow">Total kas</span><div class="big-num" style="font-size:26px">${isPrivat() ? '••••••' : formatIdr(total)}</div></div>
+  <div class="card accounts-summary">
+    <div class="between"><div><span class="eyebrow">Total kas</span><div class="big-num">${isPrivat() ? '••••••' : formatIdr(total)}</div></div>
     <button class="btn-primary" id="btn-add">+ Akun</button></div>
   </div>
-  <div class="card accounts-list-card"><strong>Daftar Akun</strong>
+  <div class="card accounts-list-card"><h2 class="section-heading">Daftar akun</h2>
     <div class="acc-list">
     ${accounts.map((a) => `
       <div class="acc-item between">
         <div class="row"><span class="avatar" style="width:38px;height:38px;font-size:15px">${escHtml((a.name[0] ?? '?').toUpperCase())}</span>
         <div><strong>${escHtml(a.name)}</strong><div class="muted">${escHtml(a.type.replace('_', ' '))}${a.is_active ? '' : ' • nonaktif'}</div>
-        <div style="font-weight:800">${isPrivat() ? '••••••' : formatIdr(a.balance_idr)}</div></div></div>
+        <div class="account-balance">${isPrivat() ? '••••••' : formatIdr(a.balance_idr)}</div></div></div>
         <button class="btn-ghost" data-edit="${a.id}">Ubah</button>
       </div>`).join('') || '<div class="empty">Belum ada akun. Tambahkan BCA / GoPay / Tunai.</div>'}
     </div>
   </div>
-  <div class="card accounts-wallet-card"><div class="between"><strong>Wallet (read-only)</strong><button class="btn-primary" id="btn-wadd" style="min-height:40px">+ Wallet</button></div>
+  <div class="card accounts-wallet-card"><div class="between"><h2 class="section-heading">Wallet <small class="muted">Lihat saja</small></h2><button class="btn-ghost" id="btn-wadd">+ Wallet</button></div>
     <div class="muted" style="margin-top:4px">Hanya alamat publik. Tanpa private key / seed phrase / koneksi wallet.</div>
     ${debankLine}
     <div class="acc-list">

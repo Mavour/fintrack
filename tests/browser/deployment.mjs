@@ -242,7 +242,12 @@ try {
   await page.goto('/#/portofolio');
   await page.locator('#btn-withdraw').waitFor();
   assert.equal(await page.locator('#btn-record').count(), 0);
-  assert.equal(await page.locator('#btn-add').evaluate(el => getComputedStyle(el).position), 'fixed');
+  const addAsset = page.locator('#btn-add');
+  assert.equal(await addAsset.evaluate(el => el.closest('.portfolio-actions') !== null), true);
+  assert.notEqual(await addAsset.evaluate(el => getComputedStyle(el).position), 'fixed');
+  const addBox = await addAsset.boundingBox();
+  const portfolioSummaryBox = await page.locator('.portfolio-summary').boundingBox();
+  assert.ok(addBox.y + addBox.height <= portfolioSummaryBox.y);
   const withdrawBox = await page.locator('#btn-withdraw').boundingBox();
   const privateBox = await page.locator('#btn-privat').boundingBox();
   assert.ok(Math.abs(withdrawBox.y - privateBox.y) < 2);

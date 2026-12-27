@@ -1,11 +1,13 @@
 import { formatIdr } from '../lib/format.js';
 import { escHtml } from '../lib/escape.js';
+import { isPrivat } from '../lib/state.js';
 
 /** Lightweight SVG donut (no chart lib). Tooltips via <title>. */
 export function donut(
   items: Array<{ label: string; value: number; color: string }>,
   size = 150,
 ): string {
+  if (isPrivat()) return '<p class="muted">Rincian disembunyikan dalam mode privat</p>';
   const total = items.reduce((s, i) => s + i.value, 0);
   if (total <= 0) return `<div class="empty"><div class="big">○</div>Belum ada data</div>`;
   const r = 54;
@@ -30,5 +32,5 @@ export function donut(
   return `<div class="row donut-chart" style="align-items:center"><svg width="${size}" height="${size}" viewBox="0 0 150 150" role="img" aria-label="Diagram lingkaran">${segs}<circle r="${r}" cx="75" cy="75" fill="transparent" /></svg><div class="donut-legend" style="flex:1;display:grid;gap:6px">${legend}</div></div>`;
 }
 
-export const PALETTE = ['#218776', '#7396ba', '#c9ad6e', '#85b5a3', '#a29bbb', '#577f83', '#94a3b8'];
-export const ALLOC_COLORS = ['#7396ba', '#51a78d', '#c9ad6e', '#afcfb0'];
+export const PALETTE = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)'];
+export const ALLOC_COLORS = PALETTE.slice(0, 4);

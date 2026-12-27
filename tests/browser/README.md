@@ -26,9 +26,15 @@ does not call portfolio APIs. The next production build removes this harness.
 
 ## Home updates
 
-Compile `src/web/pages/home.ts` with the same compiler options plus
-`--rootDir src/web --moduleResolution bundler` into `dist/public/__home-regression/`.
-Copy `homeUpdates.mjs` there as `check.mjs` and use the same HTML wrapper.
+Bundle the harness so the browser can resolve frontend dependencies. From
+`src/web` in PowerShell, run:
+
+```powershell
+Get-Content -Raw ../../tests/browser/homeUpdates.mjs |
+  npx --no-install esbuild --bundle --format=esm --jsx=automatic --loader:.css=empty --outfile=../../dist/public/__home-regression/check.mjs
+```
+
+Use the same HTML wrapper in `dist/public/__home-regression/`.
 Open `/__home-regression/index.html`. All eight checks must pass. This harness
 stubs its own fetch calls with synthetic balances and verifies that background
 sync changes values without inserting/removing nodes or fetching charts again.

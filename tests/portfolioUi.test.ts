@@ -32,7 +32,8 @@ describe('portfolio crypto totals in the UI', () => {
       throw new Error(`Unexpected route: ${url}`);
     });
     vi.stubGlobal('document', { getElementById: () => ({ onclick: null }) });
-    const root = { innerHTML: '', querySelector: () => ({ onclick: null }), querySelectorAll: () => [] } as unknown as HTMLElement;
+    vi.stubGlobal('location', { hash: '#/portofolio' });
+    const root = { innerHTML: '', querySelector: () => ({ onclick: null }), querySelectorAll: () => [], removeAttribute: vi.fn() } as unknown as HTMLElement;
     await renderPortfolio(root);
     expect(root.innerHTML).toMatch(new RegExp(`Tinggi \\(Crypto\\)[\\s\\S]*?<strong>${formatIdr(3000)}</strong>`));
     expect(root.innerHTML).toContain('Total aset kripto');

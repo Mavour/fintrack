@@ -1,3 +1,4 @@
+import { animate } from 'motion/mini';
 import { icons } from './icons.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { api } from '../lib/api.js';
@@ -9,18 +10,24 @@ export { escAttr };
 
 export function openModal(title: string, bodyHtml: string): { close: () => void; el: HTMLElement } {
   const root = document.getElementById('modal-root')!;
-  const back = document.createElement('div');
+  const back = document.createElement('dialog');
   back.className = 'modal-back';
-  back.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${escAttr(title)}">
-    <div class="between modal-header"><strong>${escHtml(title)}</strong><button class="btn-ghost icon-btn" data-x aria-label="Tutup">${icons.close}</button></div>
+  back.dataset.slot = 'dialog-overlay';
+  back.setAttribute('aria-label', title);
+  back.innerHTML = `<div class="modal" data-slot="dialog-content">
+    <div class="between modal-header" data-slot="dialog-header"><h2 data-slot="dialog-title">${escHtml(title)}</h2><button type="button" class="btn-ghost icon-btn" data-x aria-label="Tutup">${icons.close}</button></div>
     <div class="modal-scroll"><div data-body>${bodyHtml}</div></div></div>`;
+  const previouslyFocused = document.activeElement as HTMLElement | null;
   root.appendChild(back);
+  const panel = back.querySelector<HTMLElement>('.modal')!;
   const scroll = back.querySelector<HTMLElement>('.modal-scroll')!;
   const body = back.querySelector<HTMLElement>('[data-body]')!;
   wireNumericInputs(body);
 
   const viewport = window.visualViewport;
   const mobile = window.matchMedia('(max-width: 899px)');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const offset = mobile.matches ? 'translateY(16px)' : 'translateY(6px)';
   let frame = 0;
   const fitToViewport = () => {
     cancelAnimationFrame(frame);
@@ -44,29 +51,42 @@ export function openModal(title: string, bodyHtml: string): { close: () => void;
   viewport?.addEventListener('resize', fitToViewport);
   viewport?.addEventListener('scroll', fitToViewport);
   back.addEventListener('focusin', fitToViewport);
+  back.showModal();
   fitToViewport();
-  const previouslyFocused = document.activeElement as HTMLElement | null;
+  let motion = reduceMotion.matches ? undefined : animate(panel, {
+    transform: [offset, 'none'], opacity: [0.65, 1],
+  }, { duration: 0.18, ease: 'easeOut' });
+  let closing = false;
   const close = () => {
+    if (!back.isConnected) return;
+    motion?.cancel();
     cancelAnimationFrame(frame);
     viewport?.removeEventListener('resize', fitToViewport);
     viewport?.removeEventListener('scroll', fitToViewport);
+    back.close();
     back.remove();
-    document.removeEventListener('keydown', onKey, true);
     previouslyFocused?.focus?.({ preventScroll: true });
     document.dispatchEvent(new Event('modal:closed'));
   };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      close();
-    }
+  const dismiss = () => {
+    if (closing) return;
+    if (reduceMotion.matches) return close();
+    closing = true;
+    motion?.complete();
+    motion = animate(panel, { transform: ['none', offset], opacity: [1, 0] }, { duration: 0.13, ease: 'easeIn' });
+    void motion.then(close);
   };
-  document.addEventListener('keydown', onKey, true);
-  back.addEventListener('click', (e) => {
-    if (e.target === back || (e.target as HTMLElement).closest('[data-x]')) close();
+  back.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    dismiss();
   });
-  const first = back.querySelector('input, select, button.btn-primary') as HTMLElement | null;
-  first?.focus?.({ preventScroll: true });
+  back.addEventListener('click', (e) => {
+    if (e.target === back || (e.target as HTMLElement).closest('[data-x]')) dismiss();
+  });
+  if (!mobile.matches) {
+    const first = body.querySelector<HTMLElement>('input:not([type="hidden"], [hidden], [disabled]), select:not([disabled]), button.btn-primary');
+    first?.focus({ preventScroll: true });
+  }
   return { close, el: body };
 }
 

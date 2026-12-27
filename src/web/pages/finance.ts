@@ -126,7 +126,7 @@ export async function renderFinance(el: HTMLElement): Promise<void> {
         <div class="row wrap">${draft.next_date <= today() ? `<button class="btn-ghost" data-draft="${index}">Periksa dan catat</button>` : ''}
           <button class="btn-ghost" data-draft-delete="${index}">Hapus jadwal</button></div></li>`).join('') || '<li class="muted">Belum ada jadwal bulanan.</li>'}</ul>
     </section>
-    <section class="card finance-section">
+    <section class="card finance-section finance-history">
       <h2 class="section-heading">Riwayat perubahan</h2>
       <ul class="finance-list">${history.map(historyRow).join('') || '<li class="muted">Belum ada perubahan tercatat di halaman ini.</li>'}</ul>
       <div class="row wrap">${before ? '<button class="btn-ghost" id="finance-history-new">Terbaru</button>' : ''}

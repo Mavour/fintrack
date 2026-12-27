@@ -3,11 +3,15 @@
 @source "./";
 
 @theme inline {
-  --color-background: var(--bg, #f4f6f8);
-  --color-foreground: var(--text, #182e34);
-  --color-card: var(--card, #fff);
-  --color-card-foreground: var(--text, #182e34);
-  --color-border: var(--border, #e2e8eb);
-  --color-muted: var(--soft, #f5f8f8);
-  --color-muted-foreground: var(--muted, #6c7d83);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-card: var(--card);
+  --color-card-foreground: var(--text);
+  --color-border: var(--border);
+  --color-muted: var(--soft);
+  --color-muted-foreground: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--on-primary);
+  --color-ring: var(--primary);
+  --radius-xl: var(--radius);
 }

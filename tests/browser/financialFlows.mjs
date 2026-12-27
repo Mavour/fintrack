@@ -264,6 +264,7 @@ try {
   await page.locator('#panel-orders [data-defi]').first().click();
   await dialog.getByText('Total terkunci').waitFor();
   await dialog.getByRole('button', { name: 'Tutup' }).click();
+  await dialog.waitFor({ state: 'hidden' });
   await page.locator('[data-position-tab="orders"]').press('ArrowLeft');
   for (const [sort, pair] of [['fees', 'QA/USDC'], ['pool', 'QB/USDC'], ['tvl', 'QB/USDC']]) {
     await page.locator(`[data-lpsort="${sort}"]`).click();
@@ -272,8 +273,20 @@ try {
   await page.locator('[data-position-tab="lp"]').press('Home');
   await page.locator('[data-asset-sort="nama"]').click();
   await page.locator('tr[data-edit="QA-COIN"]').waitFor();
+  await page.locator('[data-live-subtotal]').waitFor();
   await page.locator('[data-f="Crypto"]').click();
-  await page.locator('[data-f="Crypto"][aria-selected="true"]').waitFor();
+  await page.locator('[data-f="Crypto"][aria-pressed="true"]').waitFor();
+  const cryptoFilter = page.locator('[aria-label="Hasil filter Crypto"]');
+  assert.match(await cryptoFilter.locator('[data-live-crypto]').textContent(), /1\.024\.000/);
+  assert.match(await cryptoFilter.locator('[data-live-direct]').textContent(), /320\.000/);
+  assert.match(await cryptoFilter.locator('.between').filter({ has: page.locator('[data-open-position="lp"]') }).textContent(), /544\.000/);
+  assert.match(await cryptoFilter.locator('.between').filter({ has: page.locator('[data-open-position="orders"]') }).textContent(), /160\.000/);
+  await cryptoFilter.getByRole('button', { name: 'Posisi LP' }).click();
+  await page.locator('#panel-lp').waitFor();
+  await page.locator('#tab-assets').click();
+  await cryptoFilter.getByRole('button', { name: 'Limit order & DeFi' }).click();
+  await page.locator('#panel-orders').waitFor();
+  await page.locator('#tab-assets').click();
   for (const [type, symbol] of [['saham', 'BUAT.JK'], ['reksadana', 'BUAT-RD']]) {
     await page.locator('#btn-add').click();
     await dialog.locator('#a-type').selectOption(type);

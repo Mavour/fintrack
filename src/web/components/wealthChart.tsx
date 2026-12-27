@@ -1,15 +1,15 @@
 import { useId, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { motion, useReducedMotion } from 'motion/react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from './ui/chart.js';
+import { Card, CardContent } from './ui/card.js';
 import { formatCompactIdr, formatIdr, fmtDate } from '../lib/format.js';
 import { isPrivat, onPrivatChange } from '../lib/state.js';
 import { WITA_ZONE } from '../../shared/time.js';
 import type { loadWealthTrend } from '../lib/trend.js';
 
 type History = Awaited<ReturnType<typeof loadWealthTrend>>;
-const config = { value: { label: 'Kekayaan bersih', color: 'var(--primary)' } } satisfies ChartConfig;
+const config = { value: { label: 'Kekayaan bersih', color: 'var(--chart-1)' } } satisfies ChartConfig;
 const percent = new Intl.NumberFormat('id-ID', { style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 1 });
 const dateLabel = (timestamp: number) => fmtDate(new Date(timestamp).toISOString());
 const axisDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: WITA_ZONE });
@@ -17,7 +17,6 @@ const axisDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'shor
 function WealthChart({ history }: { history: History }) {
   const gradient = useId();
   const privat = useSyncExternalStore(onPrivatChange, isPrivat);
-  const reduceMotion = useReducedMotion();
   const points = (history ?? [])
     .map(({ day, total_wealth_idr }) => ({ timestamp: Date.parse(day), value: total_wealth_idr }))
     .filter(({ timestamp, value }) => Number.isFinite(timestamp) && Number.isFinite(value))
@@ -48,17 +47,13 @@ function WealthChart({ history }: { history: History }) {
       </header>
       {showChart ? (
         <>
-          <motion.div
-            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.28, ease: 'easeOut' }}
-          >
+          <div>
             <ChartContainer className="wealth-trend-plot" config={config}>
               <AreaChart data={points} accessibilityLayer margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.2} />
-                    <stop offset="100%" stopColor="var(--color-value)" stopOpacity={0.02} />
+                    <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.16} />
+                    <stop offset="100%" stopColor="var(--color-value)" stopOpacity={0.015} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -88,15 +83,17 @@ function WealthChart({ history }: { history: History }) {
                 />
               </AreaChart>
             </ChartContainer>
-          </motion.div>
+          </div>
           <p className="wealth-trend-footer">Snapshot harian sejak {dateLabel(first.timestamp)}. Data awal periode direkonstruksi dari transaksi dan harga tercatat.</p>
         </>
       ) : (
-        <p className="wealth-trend-empty muted">
-          {privat ? 'Grafik disembunyikan dalam mode privat' : history === null
-            ? 'Riwayat kekayaan tidak dapat dimuat'
-            : 'Grafik tersedia setelah ada dua snapshot harian'}
-        </p>
+        <Card size="sm" className="wealth-trend-empty">
+          <CardContent className="muted" role="status">
+            {privat ? 'Grafik disembunyikan dalam mode privat' : history === null
+              ? 'Riwayat kekayaan tidak dapat dimuat'
+              : 'Grafik tersedia setelah ada dua snapshot harian'}
+          </CardContent>
+        </Card>
       )}
     </>
   );
