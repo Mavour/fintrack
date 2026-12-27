@@ -218,7 +218,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
 
   const summaryCard = `
     <div class="card portfolio-summary">
-      <div class="between"><span class="eyebrow">Total Investasi</span><span class="portfolio-mark" aria-hidden="true">↗</span></div>
+      <div class="between"><span class="eyebrow">Total investasi</span><span class="portfolio-mark" aria-hidden="true">↗</span></div>
       <div class="big-num" data-live-total>${show(data.total_value_idr)}</div>
       <span data-live-total-pl class="pill ${data.floating_pl_idr >= 0 ? 'up' : 'down'}">P/L all-time ${isPrivat() ? '•••' : formatIdr(data.floating_pl_idr)}</span>
       <div class="crypto-breakdown" aria-label="Rincian aset kripto">
@@ -229,7 +229,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
         ${lpFees > 0 ? `<div class="muted" style="font-size:11px">Fees LP ${show(lpFees)} sudah termasuk, tidak ditambahkan lagi.</div>` : ''}
       </div>
       <details class="risk-disclosure" data-panel="risk" ${openPanels.has('risk') ? 'open' : ''}><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
-        <div class="eyebrow" style="margin-bottom:8px">Alokasi Profil Risiko</div>
+        <div class="eyebrow" style="margin-bottom:8px">Alokasi profil risiko</div>
         <div class="alloc-bar" style="background:var(--border)">${riskRows.map(([, , v, c]) => `<span style="width:${((v / tv) * 100).toFixed(1)}%;background:${c}"></span>`).join('')}</div>
         ${riskRows.map(([risk, label, v, c]) => `<div class="row muted" style="justify-content:space-between;font-size:12.5px"><span><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${c};margin-right:6px"></span>${risk} (${label})</span><strong>${isPrivat() ? '•••' : formatIdr(v)}</strong></div>`).join('')}
       </div></details>
@@ -267,7 +267,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     .pop();
   const freshNote = newestPriceAt ? ` <span class="muted" style="font-weight:400;font-size:12px">• harga ${timeAgo(newestPriceAt)}</span>` : '';
   const byTypeAll = new Map(Object.entries(data.by_type));
-  const compDonut = `<div class="card portfolio-composition"><span class="eyebrow">Distribusi investasi</span><h2 class="section-heading">Komposisi portofolio</h2><div class="allocation-chart">${donut(
+  const compDonut = `<div class="card portfolio-composition"><h2 class="section-heading">Komposisi portofolio</h2><div class="allocation-chart">${donut(
     TYPE_META.filter(([t]) => (byTypeAll.get(t) ?? 0) > 0).map(([t, label, color]) => ({
       label,
       value: byTypeAll.get(t)!,

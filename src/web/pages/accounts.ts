@@ -97,7 +97,7 @@ async function renderAccountsInner(el: HTMLElement, background: boolean): Promis
   if (background && (isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back'))) return;
   renderContent(el, `
   <div class="card">
-    <div class="between"><div><span class="eyebrow">Total Kas</span><div class="big-num" style="font-size:26px">${isPrivat() ? '••••••' : formatIdr(total)}</div></div>
+    <div class="between"><div><span class="eyebrow">Total kas</span><div class="big-num" style="font-size:26px">${isPrivat() ? '••••••' : formatIdr(total)}</div></div>
     <button class="btn-primary" id="btn-add">+ Akun</button></div>
   </div>
   <div class="card accounts-list-card"><strong>Daftar Akun</strong>

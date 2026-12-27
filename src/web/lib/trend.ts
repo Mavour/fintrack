@@ -3,6 +3,16 @@ import { trendline, fmtDay, type TrendPoint } from '../components/trendline.js';
 import { formatIdr } from './format.js';
 import { isPrivat } from './state.js';
 
+export async function loadWealthTrend() {
+  type Point = { day: string; total_wealth_idr: number; invest_value_idr: number };
+  try {
+    const res = (await api.get('/api/wealth/trend?days=90')) as { points?: Point[] };
+    return Array.isArray(res.points) ? res.points : [];
+  } catch {
+    return null;
+  }
+}
+
 /** Kartu tren nilai portofolio dari snapshot harian (data asli, bukan estimasi).
  *  <2 titik → kartu pemberitahuan jujur (pencatatan baru dimulai). */
 export async function wealthTrendCard(opts: {
@@ -12,13 +22,8 @@ export async function wealthTrendCard(opts: {
   color?: string;
 }): Promise<string> {
   const color = opts.color ?? '#218776';
-  let points: Array<{ day: string; total_wealth_idr: number; invest_value_idr: number }> = [];
-  try {
-    const res = (await api.get('/api/wealth/trend?days=90')) as { points?: typeof points };
-    points = Array.isArray(res.points) ? res.points : [];
-  } catch {
-    return '';
-  }
+  const points = await loadWealthTrend();
+  if (!points) return '';
   const pick = (p: (typeof points)[number]): number => (opts.kind === 'total' ? p.total_wealth_idr : p.invest_value_idr);
   const valid = points.filter((p) => typeof p.day === 'string' && Number.isFinite(pick(p)));
   if (valid.length < 2) {

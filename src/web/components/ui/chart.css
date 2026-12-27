@@ -1,0 +1,13 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./";
+
+@theme inline {
+  --color-background: var(--bg, #f4f6f8);
+  --color-foreground: var(--text, #182e34);
+  --color-card: var(--card, #fff);
+  --color-card-foreground: var(--text, #182e34);
+  --color-border: var(--border, #e2e8eb);
+  --color-muted: var(--soft, #f5f8f8);
+  --color-muted-foreground: var(--muted, #6c7d83);
+}

@@ -20,6 +20,7 @@ assert.ok(entry, 'production index must have a hashed entry script');
 const bundle = fs.readFileSync(`dist/public${entry}`, 'utf8');
 const oldWorker = fs.readFileSync('dist/public/sw.js', 'utf8').replace(/fintrack-shell-v\d+/, 'fintrack-shell-browser-previous');
 const oldEntry = '/assets/index-previous-release.js';
+const previousBundle = (source) => source.replaceAll(entry.split('/').at(-1), oldEntry.split('/').at(-1));
 const { app, db } = await buildApp();
 let browser;
 let proxy;
@@ -47,7 +48,14 @@ try {
     }
     if (previousRelease && pathname === oldEntry) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' });
-      res.end(`${bundle}\ndocument.body.dataset.previousRelease = 'loaded';`);
+      res.end(`${previousBundle(bundle)}\ndocument.body.dataset.previousRelease = 'loaded';`);
+      return;
+    }
+    // Lazy chunks can import the entry. Keep the simulated old release on one module graph.
+    if (previousRelease && /^\/assets\/[\w-]+\.js$/.test(pathname) && fs.existsSync('dist/public' + pathname)) {
+      const source = fs.readFileSync('dist/public' + pathname, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+      res.end(previousBundle(source));
       return;
     }
     if (previousRelease && pathname === '/sw.js') {
@@ -78,9 +86,27 @@ try {
   assert.equal(await page.locator('body').getAttribute('data-previous-release'), 'loaded');
   await page.locator('[data-valuation-coverage]').filter({ hasText: 'Valuasi sebagian' }).waitFor();
 
+  await page.locator('[data-home-trend] .wealth-trend-empty, [data-home-trend] [data-chart]').waitFor();
   previousRelease = false;
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.locator('#btn-update').click();
+  await page.evaluate(async () => {
+    const fetchFresh = window.fetch;
+    const index = await fetchFresh('/', { cache: 'no-store' }).then((response) => response.text());
+    // Make overlapping visibility checks finish together with the real new index.
+    window.fetch = (input, options) => input === '/' && options?.cache === 'no-store'
+      ? Promise.resolve(new Response(index))
+      : fetchFresh(input, options);
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      window.fetch = fetchFresh;
+    }
+  });
+  const updateButton = page.getByRole('button', { name: 'Muat ulang', exact: true });
+  await updateButton.waitFor();
+  assert.equal(await updateButton.count(), 1, 'overlapping version checks show one update button');
+  await updateButton.click();
   await page.waitForURL((url) => url.searchParams.has('_ft_update'));
   assert.equal(await page.locator('script[type=module]').getAttribute('src'), entry);
   assert.equal(await page.locator('body').getAttribute('data-previous-release'), null);
@@ -90,6 +116,7 @@ try {
     if (!response.ok) throw new Error(`API responded ${response.status}`);
     return Boolean(await caches.match('/api/accounts'));
   }), false);
+  console.log('PASS PWA update shows one button, reloads the new bundle and keeps API responses out of cache');
 
   await page.locator('[data-valuation-coverage]').filter({ hasText: 'Valuasi sebagian' }).waitFor();
   assert.ok(sseClientCount() > 0, 'home should have a live update connection');
@@ -101,6 +128,8 @@ try {
   await page.locator('[data-position-tab=lp]').click();
   const monitor = page.getByRole('region', { name: 'Pemantauan Meteora DLMM' });
   await monitor.getByText('Di luar rentang').waitFor();
+  const rangeLabel = monitor.getByText('Rentang bin', { exact: true });
+  assert.equal(await rangeLabel.evaluate((label) => getComputedStyle(label).textTransform), 'none');
   assert.match(await monitor.innerText(), /TEST\/USDC.*-10 hingga 10.*11.*0\.12345/s);
   const lpSummary = page.locator('#panel-lp > .lp-section');
   const desktop = page.viewportSize();
@@ -131,18 +160,25 @@ try {
     await page.setViewportSize({ width, height: 844 });
     await page.waitForFunction((px) => matchMedia('(width: ' + px + 'px)').matches, width);
     await monitor.getByText('Di luar rentang').waitFor();
-    const layout = await monitor.evaluate((panel) => {
-      const [range, active, fees] = [...panel.querySelector('.dlmm-stats').children];
-      const [firstFee, secondFee] = [...fees.querySelectorAll('dd > span')];
+    // The breakpoint can replace the portfolio panel while Chromium measures it.
+    const measuredLayout = await page.waitForFunction(() => {
+      const panel = document.querySelector('#panel-lp .dlmm-monitor');
+      const stats = panel?.querySelector('.dlmm-stats');
+      if (!stats?.clientWidth) return null;
+      const [range, active, fees] = stats.children;
+      const [firstFee, secondFee] = fees.querySelectorAll('dd > span');
+      const binsTogether = Math.abs(range.offsetTop - active.offsetTop) < 1;
+      const feesBelow = fees.offsetTop > active.offsetTop && Math.abs(fees.offsetWidth - stats.offsetWidth) <= 1;
+      const feesStacked = secondFee.offsetTop > firstFee.offsetTop;
+      if (!binsTogether || !feesBelow || !feesStacked) return null;
       return {
-        binsTogether: Math.abs(range.offsetTop - active.offsetTop) < 1,
-        feesBelow: fees.offsetTop > active.offsetTop && Math.abs(fees.offsetWidth - range.parentElement.offsetWidth) <= 1,
-        feesStacked: secondFee.offsetTop > firstFee.offsetTop,
+        binsTogether, feesBelow, feesStacked,
+        labelCase: getComputedStyle(range.querySelector('dt')).textTransform,
         overflowing: [panel, ...panel.querySelectorAll('.dlmm-wallet-meta, .dlmm-position, .dlmm-stats > div')]
           .some((element) => element.scrollWidth > element.clientWidth),
       };
-    });
-    assert.deepEqual(layout, { binsTogether: true, feesBelow: true, feesStacked: true, overflowing: false }, `DLMM at ${width}px`);
+    }, null, { timeout: 6000 });
+    assert.deepEqual(await measuredLayout.jsonValue(), { binsTogether: true, feesBelow: true, feesStacked: true, labelCase: 'none', overflowing: false }, 'DLMM mobile layout at width ' + width);
   }
   await page.setViewportSize(desktop);
   await page.locator('#btn-privat').click();

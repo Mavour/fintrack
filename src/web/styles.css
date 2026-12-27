@@ -214,8 +214,8 @@ a.wallet-chip:hover { border-color: var(--primary); text-decoration: none; backg
 }
 .card h3, .card h2 { margin: 0; }
 .eyebrow {
-  font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em;
-  color: var(--muted); text-transform: uppercase;
+  font-size: 12px; font-weight: 600;
+  color: var(--muted);
 }
 .row { display: flex; align-items: center; gap: 10px; }
 .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -407,9 +407,9 @@ table.data.assets tr[data-cost]:hover td:last-child { border-radius: 0 12px 12px
   table.data.assets .avatar { width: 28px !important; height: 28px !important; font-size: 12px !important; }
 }
 table.data th {
-  text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em;
+  text-align: left; font-size: 12px;
   color: var(--primary-dark); padding: 10px 8px; border-bottom: 2px solid var(--border);
-  white-space: nowrap; font-weight: 800;
+  white-space: nowrap; font-weight: 600;
 }
 table.data th.sortable { cursor: pointer; }
 table.data th.sortable:hover { color: var(--primary); }
@@ -809,7 +809,7 @@ body.login-full {
     padding: 30px 18px 20px;
   }
   #sidebar > * { flex-shrink: 0; }
-  #sidebar .side-logo { display: flex; align-items: center; gap: 10px; padding: 0 10px 34px; }
+  #sidebar .side-logo { display: flex; align-items: center; gap: 10px; padding: 0 10px 32px; }
   #sidebar nav { display: flex; flex-direction: column; gap: 6px; }
   #sidebar nav a {
     display: flex; align-items: center; gap: 12px;
@@ -857,16 +857,13 @@ body.login-full {
 }
 
 /* ---------- overview and navigation ---------- */
-.dashboard-intro { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 8px 0 26px; }
-.dashboard-intro h1 { font-size: clamp(22px, 2.2vw, 30px); line-height: 1.25; letter-spacing: -0.045em; font-weight: 650; margin: 7px 0; }
-.dashboard-intro p { color: var(--muted); margin: 0; font-size: 13px; }
-.dashboard-intro .eyebrow { color: var(--primary); font-size: 10px; letter-spacing: 0.14em; }
+.dashboard-intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0 20px; }
+.dashboard-intro h1 { font-size: clamp(22px, 2.2vw, 30px); line-height: 1.25; letter-spacing: -0.035em; font-weight: 600; margin: 0; }
 .overview-link { display: flex; gap: 14px; align-items: center; padding: 10px 0; font-size: 13px; white-space: nowrap; }
 .overview-link span { font-size: 23px; }
 .section-heading { font-size: 17px; font-weight: 650; letter-spacing: -0.03em; margin: 4px 0 0; }
 .text-link { font-size: 12px; font-weight: 600; white-space: nowrap; }
 .card > strong, .card > .between > strong { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; }
-.nav-caption { color: #84a7a0; font-size: 10px; letter-spacing: 0.15em; font-weight: 650; padding: 0 12px 14px; }
 .nav-arrow { margin-left: auto; font-size: 18px; opacity: 0; }
 #sidebar nav a.active .nav-arrow { opacity: 1; color: #87d7bb; }
 #sidebar .brand-name { color: #f4f9f7; }
@@ -879,7 +876,6 @@ body.login-full {
 .profile-avatar svg { width: 17px; height: 17px; }
 #sidebar .btn-logout { background: transparent; border-color: #2b4a42; color: #adc4b9; font-size: 12px; }
 .wealth-card { position: relative; isolation: isolate; overflow: hidden; container: wealth / inline-size; display: flex; flex-direction: column; background: #133f3a; color: #f5fff9; border-color: #133f3a; padding: 28px; }
-.wealth-card::after { content: ''; pointer-events: none; position: absolute; z-index: -1; width: 310px; height: 310px; right: -110px; top: -190px; border: 48px solid rgba(183, 221, 192, 0.035); border-radius: 50%; box-shadow: 0 0 0 44px rgba(183, 221, 192, 0.025); }
 .wealth-card .networth-label { color: #b5d0c6; font-size: clamp(13px, 2.5cqi, 16px); font-weight: 450; }
 .wealth-icon { display: grid; place-items: center; width: 33px; height: 33px; border: 1px solid #41685c; border-radius: 10px; color: #badbc9; }
 .wealth-icon svg { width: 18px; height: 18px; }
@@ -943,7 +939,6 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
   #app { padding: 14px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 32px); }
   #pagehead { padding-left: 16px; padding-right: 16px; }
   .dashboard-intro h1 { font-size: 24px; }
-  .dashboard-intro p { font-size: 12px; }
   .wealth-card { padding: 22px; }
   .wealth-card .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; }
   .watch-card { padding: 14px; }
@@ -993,7 +988,6 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
   .lp-nums > div:not(:nth-child(2)) .eyebrow { grid-row: 1 / 3; }
   .lp-nums > div:not(:nth-child(2)) strong { grid-column: 2; text-align: right; white-space: nowrap; }
   .lp-nums > div:not(:nth-child(2)) .muted { grid-column: 2; text-align: right; }
-  .lp-nums .eyebrow { font-size: 9px; letter-spacing: 0.06em; }
   .lp-nums strong { font-size: 14px; }
   .acc-item { padding: 14px; overflow-wrap: anywhere; }
   .acc-item > .row:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1112,9 +1106,16 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
   .home-balanced > .span4 { grid-column: 1 / span 4; grid-row: 3; }
   .home-balanced > .span6:nth-child(5) { grid-column: 5 / span 8; grid-row: 3; }
   .home-balanced > .span6:nth-child(6) { grid-column: 1 / -1; grid-row: 4; }
-  .home-balanced .acc-grid { flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); grid-auto-rows: 1fr; }
-  .home-balanced .acc-card .a-bal { position: static; margin-top: 10px; overflow-wrap: anywhere; }
-  .home-balanced .acc-card .a-name, .home-balanced .acc-card .a-type { max-width: none; }
+  .home-balanced .home-accounts .acc-grid { grid-template-columns: 1fr; }
+  .home-balanced .home-accounts .acc-card {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: center; column-gap: 12px; padding: 8px 12px;
+  }
+  .home-balanced .home-accounts .a-bal {
+    position: static; grid-column: 2; grid-row: 1 / span 2;
+    margin: 0; text-align: right; overflow-wrap: anywhere;
+  }
+  .home-balanced .home-accounts .a-name, .home-balanced .home-accounts .a-type { max-width: none; }
   .home-balanced .allocation-card { display: flex; flex-direction: column; }
   .home-balanced .allocation-chart { margin: auto 0; padding-top: 20px; }
 }
@@ -1258,3 +1259,23 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 }
 .wallet-sync-details > summary:hover { background: var(--primary-soft); }
 .wallet-sync-copy { padding: 8px 0 2px; overflow-wrap: anywhere; }
+
+/* Dashboard history and current balances use the same quiet surface rhythm. */
+.home-accounts .acc-grid { margin-top: 16px; gap: 8px; }
+.home-accounts .a-bal, .home-trend-card { font-variant-numeric: tabular-nums; }
+.home-trend-card { min-width: 0; }
+.home-trend-card .section-heading { margin: 0; }
+.wealth-trend-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; }
+.wealth-trend-header p { margin: 4px 0 0; }
+.wealth-trend-change { align-self: flex-start; font-size: 13px; text-align: right; }
+.wealth-trend-change strong { display: block; font-weight: 600; }
+.wealth-trend-value { margin-top: 4px; font-size: clamp(20px, 3vw, 28px); font-weight: 600; line-height: 1.25; }
+.home-trend-card .wealth-trend-plot {
+  aspect-ratio: auto;
+  height: clamp(208px, 24vw, 280px);
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.wealth-trend-plot .recharts-surface:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.wealth-trend-footer { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.wealth-trend-empty { margin: 16px 0 0; padding: 16px; background: var(--soft); border-radius: 12px; }

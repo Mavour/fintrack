@@ -6,7 +6,7 @@ import { connectSse } from './lib/sse.js';
 import { isDesktop, isPrivat, togglePrivat, getTheme, toggleTheme, applyTheme, getAuthed, setAuthed } from './lib/state.js';
 import { icons } from './components/icons.js';
 import type { TxAccountRef } from './components/modal.js';
-import { renderHome, applyLiveHome } from './pages/home.js';
+import { renderHome, applyLiveHome, unmountHomeTrend } from './pages/home.js';
 import { renderPortfolio, applyLivePortfolio, type PortfolioFrame } from './pages/portfolio.js';
 import { invalidateTxCache, openNewTransaction, renderTransactions } from './pages/transactions.js';
 import { renderAccounts } from './pages/accounts.js';
@@ -131,7 +131,6 @@ function renderChrome(authenticated: boolean): void {
     sidebar.innerHTML = `
       <div class="side-logo"><span class="logo-box"><img src="/icon.svg?v=2" alt="" width="42" height="42" /></span>
         <span><div class="brand-name">FinTrack</div><div class="brand-sub">Personal finance</div></span></div>
-      <div class="nav-caption">WORKSPACE</div>
       <nav>${NAV.map((l) => `<a href="${l.hash}" ${h === l.hash ? 'aria-current="page"' : ''} class="${h === l.hash || (h === '' && l.hash === '#/') ? 'active' : ''}">${l.icon}<span>${l.label}</span><span class="nav-arrow" aria-hidden="true">↗</span></a>`).join('')}</nav>
       <div class="side-foot"><div class="side-profile"><span class="profile-avatar">${icons.wallet}</span><div><strong>Ruang pribadi</strong><div class="muted">Dompet Saya</div></div></div>${canLogout ? '<button class="btn-ghost btn-logout" id="btn-logout">Keluar</button>' : ''}</div>`;
   } else {
@@ -237,6 +236,7 @@ async function route(background = false): Promise<void> {
 
   const currentRoute = location.hash.split('?')[0] || '#/';
   if (background && (!getAuthed() || app.dataset.loadedRoute !== currentRoute || currentRoute === '#/transaksi' || currentRoute.startsWith('#/kelola'))) return;
+  if (!background && currentRoute !== '#/') unmountHomeTrend(app);
   if (app.querySelector('[data-kpr]') && !currentRoute.startsWith('#/kelola/kpr')) app.replaceChildren();
   // Status sesi dicek sekali (cache); login/logout/401 me-reset cache.
   if (getAuthed() === null) {
@@ -379,15 +379,14 @@ if ('serviceWorker' in navigator) {
 
 // Deteksi versi baru: bandingkan bundle ter-load vs index.html terbaru
 // (SPA tidak reload sendiri — tanpa ini tab lama selamanya pakai kode lama).
-let updateShown = false;
 async function checkAppUpdate(): Promise<void> {
-  if (updateShown) return;
+  if (document.getElementById('btn-update')) return;
   try {
     const entry = await fetchAppEntry();
-    if (!entry) return;
+    // Another check may have shown the banner while this request was pending.
+    if (!entry || document.getElementById('btn-update')) return;
     const cur = (document.querySelector('script[type="module"]') as HTMLScriptElement | null)?.src ?? '';
     if (cur.includes(entry)) return;
-    updateShown = true;
     const bar = document.createElement('div');
     bar.className = 'update-bar';
     bar.innerHTML = `<span role="status">Versi baru tersedia — muat ulang untuk tampilan terbaru.</span><button class="btn-primary" id="btn-update">Muat ulang</button>`;

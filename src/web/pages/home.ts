@@ -3,8 +3,7 @@ import { isScrollActive } from '../lib/scrollActivity.js';
 import { formatIdr, formatCompactIdr, formatPct, fmtDate } from '../lib/format.js';
 import { witaMonth } from '../../shared/time.js';
 import { escAttr, escHtml } from '../lib/escape.js';
-import { wealthTrendCard } from '../lib/trend.js';
-import { bindTrendHover } from '../components/trendline.js';
+import { loadWealthTrend } from '../lib/trend.js';
 import { donut, PALETTE, ALLOC_COLORS } from '../components/donut.js';
 import { isDesktop, isPrivat } from '../lib/state.js';
 import { icons } from '../components/icons.js';
@@ -12,6 +11,13 @@ import { coinAvatar } from '../lib/coinIcons.js';
 import { openAddAccountModal } from './accounts.js';
 import type { PortfolioFrame } from './portfolio.js';
 import type { ValuationCoverage } from '../../shared/valuation.js';
+
+const trendCleanup = new WeakMap<HTMLElement, () => void>();
+
+export function unmountHomeTrend(el: HTMLElement): void {
+  trendCleanup.get(el)?.();
+  trendCleanup.delete(el);
+}
 
 const show = (n: number) => (isPrivat() ? '••••••' : formatIdr(n));
 const showCompact = (n: number) => (isPrivat() ? '•••' : formatCompactIdr(n));
@@ -91,10 +97,10 @@ export function applyLiveHome(el: HTMLElement, frame: PortfolioFrame): void {
 }
 
 export async function renderHome(el: HTMLElement, background = false): Promise<void> {
-  const routeHash = background ? location.hash : '';
+  const routeHash = location.hash;
   if (!el.innerHTML.trim()) el.innerHTML = `<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>`.repeat(3);
   const month = witaMonth();
-  const [dash, accounts, txs, pf] = await Promise.all([
+  const [dash, accounts, txs, pf, trend] = await Promise.all([
     api.get(`/api/dashboard?month=${month}`) as Promise<{
       total_wealth_idr: number; total_pl_idr: number;
       valuation_coverage?: ValuationCoverage;
@@ -106,10 +112,12 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
       Array<{ category: string; note: string; amount_idr: number; occurred_at: string; kind: string }>
     >,
     api.get('/api/portfolio').catch(() => null) as Promise<PortfolioFrame | null>,
+    background ? null : loadWealthTrend(),
   ]);
 
+  if (location.hash !== routeHash) return;
   if (background) {
-    if (!pf || isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back')) return;
+    if (!pf || isScrollActive() || document.querySelector('.modal-back')) return;
     const card = el.querySelector<HTMLElement>('[data-live-cash]');
     if (card) card.dataset.liveCash = String(dash.allocation.find(a => a.label === 'Kas')?.value_idr ?? 0);
     applyLiveHome(el, pf);
@@ -140,7 +148,7 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
   const pl = dash.total_pl_idr;
   const coverageNotice = valuationNotice(dash.valuation_coverage);
 
-  const intro = `<div class="dashboard-intro"><div><div class="eyebrow">Ringkasan keuangan</div><h1>Lebih dekat dengan tujuan Anda.</h1><p>Kas, investasi, dan wallet dalam satu pandangan.</p></div><a class="overview-link" href="#/portofolio">Lihat portofolio <span aria-hidden="true">↗</span></a></div>`;
+  const intro = `<div class="dashboard-intro"><div><h1>Ringkasan keuangan</h1></div><a class="overview-link" href="#/portofolio">Lihat portofolio <span aria-hidden="true">↗</span></a></div>`;
   const balanceCard = `
     <div class="card wealth-card" data-live-cash="${alloc.find((a) => a.label === 'Kas')?.value_idr ?? 0}">
       <div class="between"><span class="networth-label">Total kekayaan bersih</span><span class="wealth-icon">${icons.wallet}</span></div>
@@ -154,9 +162,9 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
     </div>`;
 
   const sumberDana = `
-    <div class="card">
-      <div class="between"><div><span class="eyebrow">Dana tersedia</span><h2 class="section-heading">Akun &amp; saldo</h2></div><a class="text-link" href="#/akun">Kelola ↗</a></div>
-      <div class="acc-grid" style="margin-top:14px">${accCards || '<div class="empty">Belum ada akun</div>'}${isDesktop() ? '' : '<button class="acc-card acc-add" data-add-acc>+ Tambah akun</button>'}</div>
+    <div class="card home-accounts">
+      <div class="between"><h2 class="section-heading">Akun &amp; saldo</h2><a class="text-link" href="#/akun">Kelola ↗</a></div>
+      <div class="acc-grid">${accCards || '<div class="empty">Belum ada akun</div>'}${isDesktop() ? '' : '<button class="acc-card acc-add" data-add-acc>+ Tambah akun</button>'}</div>
     </div>`;
 
   const watchAssets = [
@@ -169,11 +177,7 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
         <div class="w-price">${a.value != null ? show(a.value) : 'Belum ada harga'}</div>
         <div class="muted">${a.pl === null ? 'Modal belum tercatat' : `<span class="${a.pl >= 0 ? 'pos' : 'neg'}">${isPrivat() ? '•••' : formatPct(a.pl)} P/L</span>`}</div></a>`).join('');
 
-  const trendCard = await wealthTrendCard({
-    title: 'Tren Kekayaan Bersih',
-    kind: 'total',
-    sub: 'Total kas + investasi',
-  });
+  const trendCard = '<section class="card home-trend-card" data-home-trend aria-label="Tren kekayaan bersih"><h2 class="section-heading">Tren kekayaan bersih</h2><p class="muted" role="status">Memuat riwayat harian…</p></section>';
 
   let html: string;
   if (isDesktop()) {
@@ -181,8 +185,8 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
       <div class="span7">${balanceCard}</div>
       <div class="span5">${sumberDana}</div>
       <div class="span12 home-trend">${trendCard}</div>
-      <div class="span4"><div class="card allocation-card"><span class="eyebrow">Komposisi kekayaan</span><h2 class="section-heading">Alokasi aset</h2><div class="allocation-chart">${donut(sorted.map((a, i) => ({ label: a.label, value: a.value_idr, color: ALLOC_COLORS[i % 4] })))}</div></div></div>
-      <div class="span6"><div class="card"><div class="between"><div><span class="eyebrow">Portofolio Anda</span><h2 class="section-heading">Aset terbesar</h2></div><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="grid2">${watchHtml}</div></div></div>
+      <div class="span4"><div class="card allocation-card"><h2 class="section-heading">Alokasi aset</h2><div class="allocation-chart">${donut(sorted.map((a, i) => ({ label: a.label, value: a.value_idr, color: ALLOC_COLORS[i % 4] })))}</div></div></div>
+      <div class="span6"><div class="card"><div class="between"><div><h2 class="section-heading">Aset terbesar</h2></div><a class="text-link" href="#/portofolio">Lihat semua ↗</a></div><div class="grid2">${watchHtml}</div></div></div>
       <div class="span6"><div class="card"><div class="between"><h2 class="section-heading">Transaksi terkini</h2><a class="text-link" href="#/transaksi">Lihat semua ↗</a></div>${recentTx(txs)}</div></div>
       ${dash.expense_by_category.length ? `<div class="span12"><div class="card"><h2 class="section-heading">Pengeluaran per kategori</h2><div style="margin-top:14px">${donut(dash.expense_by_category.map((c, i) => ({ label: c.category, value: c.total_idr, color: PALETTE[i % PALETTE.length] })))}</div></div></div>` : ''}
     </div>`;
@@ -194,6 +198,7 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
       <div class="card"><div class="between"><strong>Transaksi terkini</strong><a href="#/transaksi">Semua</a></div>${recentTx(txs)}</div>`;
   }
 
+  unmountHomeTrend(el);
   el.innerHTML = html;
 
   el.querySelectorAll('[data-add-acc]').forEach(
@@ -202,7 +207,17 @@ export async function renderHome(el: HTMLElement, background = false): Promise<v
   el.querySelectorAll('[data-acc]').forEach(
     (b) => ((b as HTMLElement).onclick = () => (location.hash = '#/akun')),
   );
-  bindTrendHover(el);
+  const host = el.querySelector<HTMLElement>('[data-home-trend]');
+  if (!host) return;
+  try {
+    const { mountWealthChart } = await import('../components/wealthChart.js');
+    if (location.hash === routeHash && el.contains(host)) {
+      trendCleanup.set(el, mountWealthChart(host, trend));
+    }
+  } catch {
+    const status = host.querySelector('[role="status"]');
+    if (status) status.textContent = 'Grafik gagal dimuat';
+  }
 }
 
 function recentTx(
