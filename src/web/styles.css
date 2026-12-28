@@ -1156,13 +1156,18 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .kpr-facts { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border); margin: 0; }
 .kpr-facts dt, .kpr-controls label { font-size: .8rem; }
 .kpr-facts dd { font-weight: 700; margin: 4px 0 0; }
-.kpr-controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
-.kpr-controls input, .kpr-controls select { min-height: 40px; margin: 0; width: 100%; }
+.kpr-controls {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  align-items: end; gap: 12px; min-width: 0; max-width: 28rem; margin: 12px 0;
+}
+.kpr-controls label { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.kpr-controls :is(input, select) {
+  display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%;
+  height: 44px; margin: 0; padding: 8px 12px; line-height: 1.25;
+}
 @media (max-width: 700px) {
   .kpr-overview { grid-template-columns: 1fr; }
   .kpr-facts { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .kpr-controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(132px,1fr)); }
-  .kpr-controls label { min-width: 0; }
 }
 .kpr-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .kpr-sim-link { display: inline-flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 14px; color: var(--primary-dark); background: var(--primary-soft); border: 1px solid var(--border); border-radius: 12px; font-weight: 700; }
@@ -1175,8 +1180,8 @@ details[open] > summary .detail-toggle { transform: rotate(180deg); }
 .kpr-simulator legend { padding: 0 5px; font-weight: 700; }
 .kpr-simulator label { min-width: 0; color: var(--muted); }
 .kpr-simulator :is(input,select) { display: block; width: 100%; min-width: 0; max-width: 100%; margin: 0; }
-.kpr-simulator input[type="month"] { appearance: none; text-align: start; }
-.kpr-simulator input[type="month"]::-webkit-date-and-time-value { min-width: 0; text-align: start; }
+:is(.kpr-controls, .kpr-simulator) input[type="month"] { appearance: none; text-align: start; }
+:is(.kpr-controls, .kpr-simulator) input[type="month"]::-webkit-date-and-time-value { min-width: 0; text-align: start; }
 .kpr-simulator form button { justify-self: start; }
 .kpr-simulator #results:not(:empty) { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 20px; }
 .sim-impact, .sim-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 10px 0; }

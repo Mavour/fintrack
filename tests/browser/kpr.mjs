@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { buildApp } from '../../dist/server/app.js';
 import { closeDatabase } from '../../dist/server/db/database.js';
 import { importKpr } from '../../scripts/import-kpr.mjs';
@@ -27,7 +27,8 @@ try {
     assert.equal((await app.inject({ url: '/api/kpr', method })).statusCode, 401);
   fs.copyFileSync('docs/kpr.example.json', input);
   db.prepare("INSERT INTO accounts (name,type,balance_idr) VALUES ('Contoh','bank',340000)").run();
-  browser = await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
+  const engine = process.env.FINTRACK_KPR_BROWSER === 'webkit' ? webkit : chromium;
+  browser = await engine.launch({ executablePath: engine === chromium ? process.env.FINTRACK_CHROMIUM_EXECUTABLE : undefined });
   const ctx = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true });
   assert.equal(
     (await ctx.request.post('/api/auth/login', { data: { password: process.env.APP_PASSWORD } })).status(),
@@ -60,6 +61,36 @@ try {
   await page.getByRole('heading', { name: 'Rumah contoh · Bank Contoh' }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   assert.equal(await page.locator('#sim').count(), 0);
+  const controls = page.locator('.kpr-controls');
+  const theme = page.getByRole('switch');
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const dark of [false, true]) {
+      if (await theme.getAttribute('aria-checked') !== String(dark)) await theme.click();
+      const [month, side] = await controls.evaluate(group => [...group.querySelectorAll('input, select')].map(field => {
+        const { left, right, top, bottom, height } = field.getBoundingClientRect();
+        const label = field.closest('label').getBoundingClientRect();
+        const { boxSizing, padding } = getComputedStyle(field);
+        return {
+          left, right, top, bottom, height, boxSizing, padding,
+          fits: left >= label.left - 0.5 && right <= label.right + 0.5 &&
+            Math.abs((right - left) - label.width) < 1,
+        };
+      }));
+      const context = `${engine.name()} ${width}px ${dark ? 'dark' : 'light'}`;
+      assert.ok(month.fits && side.fits, context);
+      assert.equal(month.boxSizing, 'border-box', context);
+      assert.equal(side.boxSizing, 'border-box', context);
+      assert.equal(month.height, 44, context);
+      assert.equal(side.height, month.height, context);
+      assert.equal(side.padding, month.padding, context);
+      if (width < 430) assert.ok(side.top >= month.bottom + 10, context);
+      else assert.ok(side.left >= month.right + 10 && Math.abs(side.top - month.top) < 1, context);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), context);
+    }
+  }
+  await theme.click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('link', { name: 'Simulasi KPR' }).click();
   await page.getByRole('heading', {name:'Simulasi KPR',exact:true}).last().waitFor();
   assert.equal(await page.locator('#profile').count(), 0);
@@ -102,7 +133,7 @@ try {
     el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom >= 12));
   assert.deepEqual(await dashboard(), before);
   console.log(
-    'Passed: private importer, auth, dashboard isolation, mobile navigation and read-only simulation.',
+    `Passed ${engine.name()}: KPR controls at 320/375/390/430px in both themes, importer, auth, navigation and read-only simulation.`,
   );
 } finally {
   await browser?.close();
