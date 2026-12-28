@@ -53,6 +53,7 @@
   color-scheme: dark;
   --bg: #090b0e;
   --card: #14171c;
+  --wealth-surface: #123c38;
   --soft: #1b1f26;
   --border: #252a33;
   --control-border: #697584;
@@ -759,6 +760,9 @@ body.login-full {
 /* ---------- trendline ---------- */
 .trend-wrap { position: relative; }
 .trend-wrap svg { touch-action: pan-y; }
+[data-theme="dark"] .trend-wrap :is(path[stroke], .trend-cross) { stroke: var(--chart-1); }
+[data-theme="dark"] .trend-wrap circle[fill] { fill: var(--chart-1); }
+[data-theme="dark"] .trend-wrap stop[stop-color] { stop-color: var(--chart-1); }
 .trend-tip {
   position: absolute; top: 0; left: 0; z-index: 5;
   background: var(--dark); color: #fff;
@@ -1294,6 +1298,7 @@ table.data td { font-variant-numeric: tabular-nums; }
 .home-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
 .home-grid .card { margin: 0; }
 .wealth-card { padding: var(--space-4); background: var(--card); color: var(--text); border: 1px solid var(--border); }
+[data-theme="dark"] .wealth-card { background: var(--wealth-surface); }
 .wealth-card .networth-label { color: var(--muted); font-size: 14px; font-weight: 500; }
 .wealth-card .big-num {
   color: var(--text); font-size: clamp(30px, 9cqi, 60px); line-height: 1.12;
