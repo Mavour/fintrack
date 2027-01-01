@@ -1,8 +1,45 @@
 import type Database from 'better-sqlite3';
-import { lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
+import { amountRules, lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
 import { lpNumber, lpRecord, lpRows, positionMetrics, orderLifecycle } from '../../shared/lpCenter.js';
 import { mintLabel, scannerAddress } from '../../shared/screening.js';
 import { alertSettings, queueAlert, readAlertState, saveAlertState } from './lpAlertStore.js';
+
+export function sourceOutcome(error: unknown) {
+  const { name, status, code } = (error ?? {}) as { name?: string; status?: number; code?: string };
+  if (code === 'stale') return 'stale';
+  if (name === 'TimeoutError' || status === 408 || status === 504) return 'timeout';
+  if (status === 401 || status === 403) return 'auth_error';
+  if (status === 405 || status === 410 || status === 501) return 'unsupported';
+  if (status === 429) return 'rate_limited';
+  return 'unavailable';
+}
+
+export function sourceHealth(db: Database.Database, source: string, outcome: string, now: number) {
+  const key = 'health:' + source;
+  db.transaction(() => {
+    const previous = readAlertState<{ start: number; count: number; alerted: boolean }>(db, key + ':incident');
+    const settings = alertSettings(db);
+    const event = { pair: source, href: lpAlertPath + '?alerts=1', observed: now, occurred: now };
+    saveAlertState(db, key + ':status', { outcome, at: now });
+    if (outcome === 'ok') {
+      if (previous?.alerted) queueAlert(db, { ...event, key: key + ':recovery:' + previous.start,
+        type: 'recovered', body: 'Sumber kembali tersedia.' }, settings);
+      if (previous) db.prepare('DELETE FROM lp_alert_state WHERE key=?').run(key + ':incident');
+      return;
+    }
+    if (outcome === 'unsupported') return;
+    const incident = previous ?? { start: now, count: 0, alerted: false };
+    incident.count++;
+    if (!incident.alerted && incident.count >= (settings.healthFailures ?? 3) &&
+        now - incident.start >= (settings.healthGrace ?? 300) * 1000 &&
+        settings.enabled && settings.types.stale !== false) {
+      queueAlert(db, { ...event, key: key + ':incident:' + incident.start, type: 'stale',
+        body: 'Periksa status sumber data dan koneksi worker.' }, settings);
+      incident.alerted = true;
+    }
+    saveAlertState(db, key + ':incident', incident);
+  }).immediate();
+}
 
 type Context = { key: string; pair: string; href: string; occurred: number; observed: number };
 type Signal = { active: boolean; at: number; sentAt?: number };
@@ -44,28 +81,38 @@ export function proximity(db: Database.Database, c: Context, type: AlertType, di
 export function pnlSignals(db: Database.Database, c: Context, settings: AlertSettings, row: Record<string, unknown>, pro: boolean) {
   const stamp = lpNumber(row[pro ? 'updated_at' : 'updatedAt']);
   if (stamp === null || !fresh(c.observed, stamp * 1000, 120_000)) return;
-  const exposure = positionMetrics(row, pro, false, settings.unit === 'sol' ? 'sol' : 'usd');
-  if (exposure.reconciled !== true) return;
-  const pnl = settings.unit === 'pct' ? exposure.roi : exposure.pnl;
-  if (pnl === null) return;
-  const quote = settings.unit === 'pct' ? '%' : settings.unit.toUpperCase();
-  const adjusted = { ...c, occurred: stamp * 1000, key: c.key + ':' + settings.unit };
-  const body = `PnL ${pnl.toPrecision(6)} ${quote}`;
-  if (settings.takeProfit !== null) trigger(db, adjusted, 'take_profit', pnl >= settings.takeProfit, body, settings, true);
-  if (settings.stopLoss !== null) trigger(db, adjusted, 'stop_loss', pnl <= -settings.stopLoss, body, settings, true, true);
-  if (settings.trailing !== null) {
-    const peakKey = 'peak:' + adjusted.key;
-    const peak = readAlertState<{ value: number; at: number }>(db, peakKey);
-    if (!peak || peak.at < adjusted.occurred) {
-      const max = Math.max(peak?.value ?? pnl, pnl);
-      saveAlertState(db, peakKey, { value: max, at: adjusted.occurred });
-      trigger(db, adjusted, 'trailing', max - pnl >= settings.trailing, `${body} · Drawdown ${(max - pnl).toPrecision(6)} ${quote}`, settings, true, true);
-    }
-  }
-  if (settings.fee !== null && exposure.available !== null) {
+  for (const rule of amountRules) {
+    const threshold = settings[rule];
+    if (threshold === null) continue;
+    const unit = settings.units?.[rule] ?? settings.unit;
+    const exposure = positionMetrics(row, pro, false, unit === 'sol' ? 'sol' : 'usd');
+    if (exposure.reconciled !== true) continue;
     const cost = lpNumber(exposure.deposits);
-    const fee = settings.unit === 'pct' ? cost !== null && cost > 0 ? exposure.available / cost * 100 : null : exposure.available;
-    if (fee !== null) trigger(db, adjusted, 'fee', fee >= settings.fee, `Fee tersedia ${fee.toPrecision(6)} ${quote}`, settings, true);
+    const fx = unit === 'idr' ? db.prepare("SELECT rate FROM fx_cache WHERE pair='USDIDR' AND fetched_at >= datetime('now','-1 day')").get() as
+      { rate: number } | undefined : undefined;
+    const rate = unit === 'idr' ? fx?.rate : 1;
+    const amount = rule === 'fee' ? exposure.available : exposure.pnl;
+    if (amount === null || !rate || !Number.isFinite(rate) || rate <= 0) continue;
+    const value = unit === 'pct' ? cost === null || cost <= 0 ? null : amount / cost * 100 : amount * rate;
+    if (value === null || !Number.isFinite(value)) continue;
+    const quote = unit === 'pct' ? '%' : unit.toUpperCase();
+    const adjusted = { ...c, occurred: stamp * 1000, key: c.key + ':' + unit };
+    const type = { takeProfit: 'take_profit', stopLoss: 'stop_loss', trailing: 'trailing', fee: 'fee' }[rule] as AlertType;
+    let metric = rule === 'stopLoss' ? -value : value;
+    if (rule === 'trailing') {
+      const peakKey = 'peak:' + adjusted.key;
+      const peak = readAlertState<{ value: number; at: number }>(db, peakKey);
+      if (peak && peak.at >= adjusted.occurred) continue;
+      const max = Math.max(peak?.value ?? value, value);
+      saveAlertState(db, peakKey, { value: max, at: adjusted.occurred });
+      metric = max - value;
+    }
+    const previous = readAlertState<Signal>(db, 'signal:' + adjusted.key + ':' + type);
+    const rearm = previous?.active ? unit === 'pct' ? settings.hysteresis : threshold * .005 : 0;
+    const label = rule === 'fee' ? 'Fee tersedia' : rule === 'trailing' ? 'Drawdown' : unit === 'pct' ? 'ROI' : 'PnL';
+    trigger(db, adjusted, type, metric >= threshold - rearm,
+      label + ' ' + (rule === 'stopLoss' ? value : metric).toPrecision(6) + ' ' + quote, settings, true,
+      rule === 'stopLoss' || rule === 'trailing');
   }
 }
 
@@ -91,7 +138,7 @@ export function fresh(now: number, at: number, window: number) {
   return Number.isFinite(at) && at > 0 && at <= now + 5000 && now - at <= window;
 }
 
-const scannerTypes = ['near_support', 'support_touch', 'support_break', 'support_reclaim', 'trend_flip'] as const;
+const scannerTypes = ['near_support', 'support_touch', 'support_break', 'support_reclaim', 'trend_flip', 'proximity_exit'] as const;
 export function consumeScannerEvents(db: Database.Database, page: Record<string, unknown>, now: number) {
   return db.transaction(() => {
     const after = readAlertState<number>(db, 'scanner:cursor') ?? 0;
@@ -113,7 +160,7 @@ export function consumeScannerEvents(db: Database.Database, page: Record<string,
       const source = Number(event.priceObservedAt) * 1000;
       const price = lpNumber(event.price);
       if (price === null || price <= 0 || event.fresh !== true || event.priceFresh !== true ||
-          !fresh(at, source, 120_000) || !fresh(now, at, 3_600_000)) continue;
+          !fresh(at, source, 120_000) || !fresh(now, at, 120_000) || !fresh(now, source, 120_000)) continue;
       const settings = alertSettings(db, 'pool:' + poolAddress);
       const distance = lpNumber(event.distancePct);
       const label = mintLabel(quoteMint);
@@ -124,6 +171,8 @@ export function consumeScannerEvents(db: Database.Database, page: Record<string,
         if (type === 'near_support' && distance !== null && distance <= 0 && fresh(now, source, 120_000)) {
           proximity(db, { ...c, key: poolAddress + ':' + timeframe, observed: at }, 'near_support',
             -distance, settings.supportPct, body, settings);
+        } else if (type === 'proximity_exit') {
+          trigger(db, { ...c, key: poolAddress + ':' + timeframe, observed: at }, 'near_support', false, body, settings);
         } else if (type !== 'near_support') queueAlert(db, { ...c, type: type as AlertType }, settings);
       }
       if (type === 'near_support' && distance !== null && distance <= 0 && -distance <= settings.supportPct &&

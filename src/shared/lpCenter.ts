@@ -6,6 +6,7 @@ export const lpTimezone = 'Asia/Makassar';
 export type LpRecord = Record<string, unknown>;
 export interface LpRead<T = LpRecord> {
   state: 'ready' | 'stale' | 'unavailable';
+  reason?: string;
   at: string | null;
   value: T | null;
 }

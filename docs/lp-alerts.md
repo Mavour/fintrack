@@ -1,6 +1,12 @@
 # LP Center Screening dan Web Push
 
-FinTrack membaca API internal ScreeningLP v1 pada commit `7575d2d`. Rute browser terautentikasi `/api/lp-screening` dan `/api/lp-screening/:address/:resource` membaca results, detail, candle, Supertrend, aktivitas, dan holder melalui backend. Worker membaca health dan event feed dengan cursor SQLite. [Kontrak upstream](https://github.com/Mavour/screeningLP/blob/7575d2d/technical-scanner/README.md)
+FinTrack membaca API internal ScreeningLP v1 pada commit `f4a349a`. Rute browser terautentikasi `/api/lp-screening` dan `/api/lp-screening/:address/:resource` membaca results, detail, candle, Supertrend, aktivitas, dan holder melalui backend. Worker membaca health dan event feed dengan cursor SQLite. [Kontrak upstream](https://github.com/Mavour/screeningLP/blob/f4a349a9f4bd1fb2c207dcb094913364407d4539/technical-scanner/AUDIT.md)
+
+Profil scanner memakai ID akun tunggal FinTrack setelah pemeriksaan sesi. Wallet yang dipilih harus terdaftar di FinTrack. Worker sinkronisasi watchlist dan wallet ke scanner melalui loopback. Preset yang disimpan di browser mempertahankan filter pengguna per perangkat.
+
+## Audit HYPE/USDC
+
+Replay upstream untuk kandidat `ANCx141SujgVdbKz9NTEH8F38qWsnyyXsVju64aU3qLB` mereproduksi kuotasi 72,2680250521 dari bucket 5m pukul 21.20 WITA. Harga dipakai bersama ST 1h (10,3) terkonfirmasi 70,3699381435 dari candle yang tutup pukul 21.00 WITA. Jaraknya −2,626454%. Screenshot Meteora menampilkan harga pool 72,41 USDC/HYPE, chart USD 72,34 dan ST USD 69,74. Alamat dan parameter widget, sumber OHLCV USD dan waktu titik ST pada screenshot belum terkonfirmasi. FinTrack memakai OHLCV kuotasi dari scanner, menandai candle sementara, dan menampilkan USD historis sebagai N/A bila sumber sepadan tidak tersedia.
 
 ## Konfigurasi
 
@@ -9,6 +15,10 @@ FinTrack membaca API internal ScreeningLP v1 pada commit `7575d2d`. Rute browser
 - `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, dan `VAPID_PRIVATE_KEY` diperlukan untuk push. Pertahankan pasangan key saat deploy berikutnya. Rotasi key mengharuskan perangkat membuat subscription baru.
 - `SOLANA_RPC_URL` menentukan RPC untuk rekonsiliasi DLMM. `LP_ALERT_RPC_WS_URL` mengaktifkan langganan akun untuk mempercepat cek DLMM klasik. `LP_ALERT_POLL_MS` default 10.000 dan minimum 5.000. Indeks Meteora, rate limit, dan kedalaman antrean memengaruhi latensi. Worker dan aplikasi memakai database SQLite yang sama.
 - `JUPITER_API_KEY` dipakai untuk estimasi USD dari harga mata uang kuotasi pada detail pool. Jika sumber USD tidak tersedia, detail menampilkan N/A.
+
+- Pengaturan baru memakai target ROI 3% dan satuan per aturan. Baris lama yang tersimpan dengan unit global tetap mengikuti unit lama sampai diubah. IDR memerlukan kurs USD/IDR yang tersedia dari cache 24 jam terakhir.
+- Alert kesehatan memerlukan minimal lima menit dan tiga kegagalan berturut-turut secara default. Nilainya dapat diubah di Pengaturan alert. Status sumber tersimpan, pengingat berkala dinonaktifkan, dan pemulihan dikirim sekali untuk insiden yang sudah diberitahukan. Respons dengan daftar kosong dianggap berhasil.
+- Nilai menunggu penarikan memakai nilai output spot order terbuka yang terisi penuh dan tercakup dalam escrow. Saldo spot wallet memakai snapshot token FinTrack yang berumur maksimal 15 menit. Nilai yang belum lengkap tampil sebagai N/A.
 
 ## Deployment dan rollback
 

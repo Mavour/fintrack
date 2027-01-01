@@ -65,14 +65,16 @@ try {
       quoteMint: 'So11111111111111111111111111111111111111112', marketCapUsd: 1790000, activeLiquidityUsd: 101710, holderCount: 3242 };
     const trend = { direction: 'bullish', validSupport: true, fresh: true, price: 0.0000319746,
       support: 0.000029867, distancePct: (0.000029867 / 0.0000319746 - 1) * 100, priceObservedAt: sampleTime, confirmedAt: sampleTime };
+    let olderReads = 0;
     await context.route('**/api/lp-screening**', route => {
       const url = new URL(route.request().url());
       const timeframe = url.searchParams.get('timeframe') ?? '1h';
       const step = { '5m': 300, '15m': 900, '1h': 3600, '4h': 14400 }[timeframe];
-      const candles = Array.from({ length: 75 }, (_, i) => {
+      const length = 230;
+      const candles = Array.from({ length }, (_, i) => {
         const close = 0.000030 + 0.000002 * Math.cos(i / 4) + i * 0.00000002;
         const open = close + (i % 3 ? -1 : 1) * 0.0000004;
-        return { time: sampleTime - (75 - i) * step, open, high: Math.max(open, close) + 0.0000003,
+        return { time: sampleTime - (length - i) * step, open, high: Math.max(open, close) + 0.0000003,
           low: Math.min(open, close) - 0.0000003, close, volumeUsd: 100 + (80 * i % 371) };
       });
       let value = { pool: market, scanner: trend, trends: { '1h': trend }, priceUsd: 0.00190177, poolChange24hPct: -15.65,
@@ -80,6 +82,10 @@ try {
           data: candles.map(({ time }, i) => ({ time, direction: 'bullish', support: 0.000025 + Math.floor(i / 10) * 0.0000004,
             warmedUp: true, segment: 1 })) } };
       if (url.pathname === '/api/lp-screening') value = { asOf: sampleTime, total: 1, nearTotal: 1, data: [{ pool: market, scanner: trend }] };
+      if (url.searchParams.has('before')) {
+        value.candles = { data: candles.map(bar => ({ ...bar, time: bar.time - length * step })) };
+        olderReads++;
+      } else if (value.candles) value.candles.nextBefore = candles[0].time;
       if (url.pathname.endsWith('/activity')) value = { pool: { '1h': { volumeUsd: 2220, uniqueTraders: 20 } },
         token: { '1h': { volumeUsd: 5500, buyVolumeUsd: 3000, sellVolumeUsd: 2500, buyCount: 20, sellCount: 32 } }, tokenOrganicScore: 56.83 };
       if (url.pathname.endsWith('/holders')) value = { holderCount: 3242, security: { mintAuthorityDisabled: true } };
@@ -125,12 +131,23 @@ try {
         return { scroll: document.documentElement.scrollWidth, viewport: innerWidth,
           contentBottom: body.getBoundingClientRect().bottom, navTop: nav.getBoundingClientRect().top };
       });
+      assert.ok(await page.locator('.lp-center-header').evaluate(el => el.getBoundingClientRect().top >= -1));
       assert.ok(layout.scroll <= layout.viewport, `overflow ${width}px (${theme})`);
       assert.ok(layout.contentBottom <= layout.navTop + 1, `content obscured ${width}px (${theme})`);
       if (screenshotDir && [390, 1440].includes(width)) {
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: path.join(screenshotDir, `lp-${mobileEngine ? 'webkit' : 'chromium'}-${width}-${theme}.png`), fullPage: true });
       }
+    }
+    if (screenshotDir && width === 390) {
+      await page.screenshot({ path: path.join(screenshotDir, 'header-scroll-' + (mobileEngine ? 'webkit' : 'chromium') + '.png') });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.getByRole('button', { name: 'Notifikasi', exact: true }).click();
+      await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
+      await page.getByText('Target PnL', { exact: true }).waitFor();
+      await page.screenshot({ path: path.join(screenshotDir, 'settings-' + (mobileEngine ? 'webkit' : 'chromium') + '.png') });
+      await page.getByRole('dialog').getByRole('button', { name: 'Tutup', exact: true }).click();
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
     }
     await nav.getByRole('button', { name: 'Limit Order' }).click();
     await page.getByText('SOL-USDC', { exact: true }).click();
@@ -152,9 +169,27 @@ try {
     await detail.getByText('0.0000319746', { exact: false }).waitFor();
     await detail.getByText('-15.65% · 24j', { exact: true }).waitFor();
     await detail.getByText(/-6.59% ke support/).waitFor();
-    assert.equal(await detail.locator('.scan-supertrend').count(), 40);
-    await detail.getByRole('button', { name: 'Perbesar', exact: true }).click();
-    assert.equal(await detail.locator('.scan-supertrend').count(), 30);
+    const chart = detail.locator('[data-candle-surface]');
+    assert.ok(await chart.locator('canvas').count() > 0);
+    if (screenshotDir && width === 390) {
+      await detail.locator('.modal-scroll').evaluate(el => { el.scrollTop = 0; });
+      await page.screenshot({ path: path.join(screenshotDir, 'chart-' + (mobileEngine ? 'webkit' : 'chromium') + '.png') });
+    }
+    const older = page.waitForResponse(response => new URL(response.url()).searchParams.has('before'), { timeout: 10_000 });
+    await chart.focus();
+    for (let i = 0; i < 25 && !olderReads; i++) {
+      await page.keyboard.press('ArrowLeft');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    await older.catch(error => { throw new Error('History did not load at ' + width + 'px', { cause: error }); });
+    assert.ok(olderReads > 0);
+    await chart.press('+');
+    await detail.getByRole('button', { name: 'Layar penuh' }).click();
+    assert.ok(await detail.evaluate(el => el.classList.contains('scan-fullscreen')));
+    await detail.getByRole('button', { name: 'Layar penuh' }).click();
+    await detail.getByRole('button', { name: 'Pengaturan chart' }).click();
+    await detail.getByRole('checkbox', { name: 'Volume' }).uncheck();
+    await detail.getByRole('button', { name: 'Pengaturan chart' }).click();
     await detail.getByRole('button', { name: 'Token · Jupiter' }).click();
     await detail.getByText('20 beli', { exact: true }).waitFor();
     assert.equal(await detail.locator('.scan-split').count(), 1);

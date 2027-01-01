@@ -1,4 +1,4 @@
-import { alertLabels, lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
+import { alertLabels, alertUnits, amountRules, lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
 import { openModal } from '../components/modal.js';
 import { api } from '../lib/api.js';
 import { escAttr, escHtml } from '../lib/escape.js';
@@ -7,7 +7,7 @@ const path = '/api/lp-alerts';
 const wita = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', dateStyle: 'medium', timeStyle: 'medium' });
 type AlertEvent = { id: number; type: AlertType; title: string; body: string; href: string; occurred: number;
   queued: number; read_at: number | null; delivery: string };
-type AlertPage = { publicKey: string | null; heartbeat: number | null; unread: number;
+type AlertPage = { sources?: { name: string; outcome: string }[]; publicKey: string | null; heartbeat: number | null; unread: number;
   devices: { id: string; name: string }[]; events: AlertEvent[]; watches: { address: string }[] };
 const deviceKey = 'fintrack-lp-push-device';
 const labels = Object.entries(alertLabels).filter(([key]) => key !== 'test');
@@ -21,7 +21,7 @@ export function openAlertSettings(initial = 'global', onSaved?: () => void) {
     ${[['global', 'Global'], ['wallet', 'Wallet'], ['position', 'Posisi LP'], ['pool', 'Pool'], ['order', 'Limit order']]
       .map(([key, name]) => `<option value="${key}">${name}</option>`).join('')}</select></label>
     <label data-address-label>Alamat <input data-address maxlength="44" autocomplete="off" /></label>
-    <button data-load>Ambil pengaturan</button><div data-rules></div><p role="status" data-status></p></div>`);
+    <button data-load>Ambil pengaturan</button><div data-rules></div><p role="status" data-status></p></div>`, { sheet: true });
   const scope = modal.el.querySelector<HTMLSelectElement>('[data-scope]')!;
   const address = modal.el.querySelector<HTMLInputElement>('[data-address]')!;
   const area = modal.el.querySelector<HTMLElement>('[data-rules]')!;
@@ -30,8 +30,8 @@ export function openAlertSettings(initial = 'global', onSaved?: () => void) {
   [scope.value, address.value = ''] = initial.split(':');
   const numerical = [
     ['rangePct', 'Jarak batas LP (%)', 25], ['orderPct', 'Jarak limit order (%)', 25],
+    ['healthGrace', 'Grace sumber (detik)', 86400], ['healthFailures', 'Kegagalan minimum', 30],
     ['supportPct', 'Jarak support (%)', 25], ['hysteresis', 'Histeresis (poin persen)', 10], ['cooldown', 'Jeda alert serupa (detik)', 86400],
-    ['takeProfit', 'Target profit', 1e12], ['stopLoss', 'Batas rugi', 1e12], ['trailing', 'Drawdown dari puncak', 1e12], ['fee', 'Target fee tersedia', 1e12],
   ] as const;
   async function load() {
     addressLabel.hidden = scope.value === 'global';
@@ -46,35 +46,51 @@ export function openAlertSettings(initial = 'global', onSaved?: () => void) {
           ${choices.map(([option, text]) => `<option value="${option}" ${String(value) === option ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
       const yesNo: [string, string][] = [['true', 'Aktif'], ['false', 'Nonaktif']];
       const value = key === 'global' ? effective : overrides;
-      area.innerHTML = `<form class="scan-stack"><div class="scan-form-grid">
+      const field = (name: typeof numerical[number][0], label: string, max: number) =>
+        `<label>${label}<input name="${name}" type="number" min="${name === 'healthFailures' ? 1 : 0}" max="${max}"
+          step="${['cooldown', 'healthGrace', 'healthFailures'].includes(name) ? 1 : 'any'}"
+          value="${value[name] ?? ''}" placeholder="${effective[name] ?? (name === 'healthGrace' ? 300 : name === 'healthFailures' ? 3 : 'N/A')}"></label>`;
+      const group = (index: number[]) => index.map(i => field(numerical[i][0], numerical[i][1], numerical[i][2])).join('');
+      const unitChoices: [string, string][] = alertUnits.map(unit => [unit, unit === 'pct' ? '%' : unit.toUpperCase()]);
+      const amountLabels = ['Target profit', 'Batas rugi', 'Drawdown dari puncak', 'Target fee tersedia'];
+      area.innerHTML = `<form class="scan-stack lp-rules-form"><h3>Umum &amp; Privasi</h3><div class="scan-form-grid">
         <label>Alert ${select('enabled', value.enabled, effective.enabled ? 'aktif' : 'nonaktif', yesNo)}</label>
         <label>Sembunyikan nominal di layar terkunci ${select('private', value.private, effective.private ? 'aktif' : 'nonaktif', yesNo)}</label>
-        <label>Satuan PnL / fee ${select('unit', value.unit, effective.unit, [['usd', 'USD'], ['sol', 'SOL'], ['pct', '%']])}</label>
-        ${numerical.map(([name, label, max]) => `<label>${label}<input name="${name}" type="number" min="0" max="${max}" step="${name === 'cooldown' ? 1 : 'any'}"
-          value="${value[name] ?? ''}" placeholder="${effective[name] ?? 'N/A'}" /></label>`).join('')}</div>
+        </div>
+        <h3>Target PnL</h3><small class="muted">Target profit 3% memakai ROI. Fee persen memakai fee tersedia dibagi setoran. Drawdown ROI diukur dalam poin persen.</small>
+        <div class="scan-stack">${amountRules.map((name, i) => `<div class="scan-rule"><label>${amountLabels[i]}<input name="${name}" type="number" inputmode="decimal" min="0.000000000001" max="1000000000000" step="any" value="${value[name] ?? ''}" placeholder="${effective[name] ?? 'N/A'}"></label><label>Satuan ${select('unit:' + name, value.units?.[name] ?? value.unit, effective.units?.[name] ?? effective.unit, unitChoices)}</label></div>`).join('')}</div>
+        <h3>LP / Limit Order</h3><div class="scan-form-grid">${group([0, 1, 5, 6])}</div>
+        <h3>Supertrend</h3><div class="scan-form-grid">${group([4])}</div>
+        <h3>Health / Notifikasi</h3><small class="muted">Satu notifikasi saat insiden terkonfirmasi dan satu saat sumber pulih.</small>
+        <div class="scan-form-grid">${group([2, 3])}</div>
+        <button type="button" data-push-status>Status push dan Test Push</button>
         <details><summary>Jenis alert</summary><div class="scan-form-grid">${labels.map(([type, label]) =>
           `<label>${label}${select('type:' + type, value.types?.[type as AlertType] ?? (key === 'global' ? true : undefined),
             effective.types[type as AlertType] === false ? 'nonaktif' : 'aktif', yesNo)}</label>`).join('')}</div></details>
-        <button class="btn-primary">Simpan pengaturan</button></form>`;
+        <div class="lp-rules-footer"><button class="btn-primary">Simpan pengaturan</button><small role="status" data-save-status></small></div></form>`;
       status.textContent = '';
+      area.querySelector<HTMLButtonElement>('[data-push-status]')!.onclick = () => { modal.close(); openAlerts(); };
+      const saved = area.querySelector('[data-save-status]')!;
       area.querySelector('form')!.onsubmit = async event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget as HTMLFormElement);
         const settings: Record<string, unknown> = {};
         const types: Record<string, boolean> = {};
+        const units: Record<string, FormDataEntryValue> = {};
         for (const [name, field] of data) {
           if (field === '') {
             if (key === 'global' && ['takeProfit', 'stopLoss', 'trailing', 'fee'].includes(name)) settings[name] = null;
             continue;
           }
           if (name.startsWith('type:')) types[name.slice(5)] = field === 'true';
-          else settings[name] = name === 'unit' ? field : name === 'enabled' || name === 'private' ? field === 'true' : Number(field);
+          else if (name.startsWith('unit:')) units[name.slice(5)] = field;
+          else settings[name] = name === 'enabled' || name === 'private' ? field === 'true' : Number(field);
         }
         try {
-          await api.put(path + '/rules', { scope: key, settings: { ...settings, types } });
-          status.textContent = 'Pengaturan disimpan.';
+          await api.put(path + '/rules', { scope: key, settings: { ...settings, types, units } });
+          saved.textContent = 'Pengaturan disimpan.';
           onSaved?.();
-        } catch (error) { status.textContent = (error as Error).message; }
+        } catch (error) { saved.textContent = (error as Error).message; }
       };
     } catch (error) { status.textContent = (error as Error).message; }
   }
@@ -88,13 +104,13 @@ export function openAlertSettings(initial = 'global', onSaved?: () => void) {
   void load();
 }
 
-export function openAlerts(onNavigate: () => void) {
+export function openAlerts(onNavigate: () => void = () => undefined) {
   const modal = openModal('Notifikasi', `<div class="scan-stack">
     <div class="lp-center-controls"><button data-push>Aktifkan push</button><button data-test disabled>Test Push</button>
       <button data-settings>Pengaturan</button><button data-refresh-events>Segarkan</button></div>
     <p class="muted">iPhone atau iPad · Buka FinTrack di Safari, pilih Bagikan → Tambah ke Layar Utama, lalu buka FinTrack dari ikon dan aktifkan push.</p>
     <label><input type="checkbox" data-lock-test> Jeda tes 15 detik untuk mengunci layar</label>
-    <p role="status" data-alert-status></p><div data-devices></div>
+    <p role="status" data-alert-status></p><div data-devices></div><div data-source-health></div>
     <div class="lp-center-controls"><label><input type="checkbox" data-unread> Belum dibaca</label>
       <select data-type aria-label="Jenis alert"><option value="">Semua jenis</option>${labels.map(([key, name]) => `<option value="${key}">${name}</option>`).join('')}</select>
       <button data-read-all>Tandai sudah dibaca</button></div>
@@ -129,6 +145,10 @@ export function openAlerts(onNavigate: () => void) {
       get<HTMLButtonElement>('push').disabled = !page.publicKey;
       status.textContent = [page.heartbeat && Date.now() - page.heartbeat < 15_000 ? 'Worker aktif' : 'Worker belum aktif atau terlambat',
         page.publicKey ? '' : 'Web Push belum dikonfigurasi', `${page.unread} belum dibaca`].filter(Boolean).join(' · ');
+      const outcomes: Record<string, string> = { stale: 'Tertunda', unsupported: 'Tidak didukung', timeout: 'Timeout',
+        auth_error: 'Autentikasi gagal', rate_limited: 'Dibatasi penyedia', unavailable: 'Tidak tersedia' };
+      get('source-health').innerHTML = (page.sources ?? []).filter(row => outcomes[row.outcome]).map(row =>
+        `<small class="muted">${escHtml(row.name)} · ${outcomes[row.outcome]} </small>`).join('<br>');
       get('devices').innerHTML = page.devices.map(device =>
         `<div class="between scan-device"><span>${escHtml(device.name)}${device.id === current() ? ' · Perangkat ini' : ''}</span>
           <button data-remove="${escAttr(device.id)}">Nonaktifkan</button></div>`).join('');

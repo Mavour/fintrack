@@ -29,6 +29,8 @@ export function lpOverview(balance: LpRecord, performance: LpRecord, unit: 'usd'
   const balanceAvailable = lpNumber(balance[`balance_${unit}`]) !== null;
   return {
     realized, unrealized, total,
+    wallet: lpNumber(balance[`wallet_available_${unit}`]),
+    pendingWithdrawal: lpNumber(balance[`pending_withdrawal_${unit}`]),
     roi: total !== null && deposits !== null && deposits > 0 ? total / deposits * 100 : null,
     value: balanceAvailable ? byGroup(positionKeys, `balance_${unit}`) : null,
     escrow: balanceAvailable ? byGroup(orderKeys, `balance_${unit}`) : null,

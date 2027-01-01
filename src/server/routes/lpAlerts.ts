@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { alertLabels, type AlertType } from '../../shared/lpAlerts.js';
+import { alertLabels, alertUnits, amountRules, type AlertType } from '../../shared/lpAlerts.js';
 import { scannerAddress } from '../../shared/screening.js';
 import { alertSettings, queueAlert, readAlertState, vapidDetails } from '../services/lpAlertStore.js';
 import { getPasswordHash, isSessionValid } from './auth.js';
@@ -16,6 +16,8 @@ const rules = z.object({
   rangePct: z.number().min(0).max(25).optional(), orderPct: z.number().min(0).max(25).optional(),
   supportPct: z.number().min(0).max(25).optional(), hysteresis: z.number().min(0).max(10).optional(),
   cooldown: z.number().int().min(0).max(86400).optional(), unit: z.enum(['usd', 'sol', 'pct']).optional(),
+  units: z.record(z.enum(amountRules), z.enum(alertUnits)).optional(),
+  healthGrace: z.number().int().min(0).max(86400).optional(), healthFailures: z.number().int().min(1).max(30).optional(),
   takeProfit: amount, stopLoss: amount, trailing: amount, fee: amount,
 }).strict();
 const uuid = z.string().uuid();
@@ -44,6 +46,7 @@ export function registerLpAlertRoutes(app: FastifyInstance, db: Database.Databas
       return {
         publicKey: vapidDetails()?.publicKey ?? null,
         heartbeat: readAlertState(db, 'heartbeat') ?? null,
+        sources: (db.prepare("SELECT substr(key,8,length(key)-14) AS name, value FROM lp_alert_state WHERE key LIKE 'health:%:status'").all() as Array<{ name: string; value: string }>).map(row => ({ name: row.name, ...JSON.parse(row.value) })),
         unread: (db.prepare('SELECT count(*) AS n FROM lp_alert_events WHERE read_at IS NULL').get() as { n: number }).n,
         devices: db.prepare("SELECT id,name,created_at FROM lp_push_devices WHERE endpoint LIKE 'https://%' ORDER BY created_at DESC").all(),
         watches: db.prepare("SELECT substr(key,7) AS address, value FROM lp_alert_state WHERE key LIKE 'watch:%'").all(),

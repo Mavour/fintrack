@@ -1,4 +1,4 @@
-import { closedWinRate, lpNumber, lpPeriods, lpProtocols, lpRecord, lpRows, lpTimezone, orderLifecycle, type LpRead, type LpRecord } from '../../shared/lpCenter.js';
+import { closedWinRate, lpNumber, lpPeriods, lpProtocols, lpRecord, lpRows, lpSum, lpTimezone, orderLifecycle, type LpRead, type LpRecord } from '../../shared/lpCenter.js';
 import type { DlmmPosition } from '../../shared/meteoraDlmm.js';
 import { icons } from '../components/icons.js';
 import { api, isApiReadPaused } from '../lib/api.js';
@@ -181,9 +181,16 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
   function money(value: unknown): string {
     if (isPrivat()) return '••••';
     const amount = lpNumber(value);
-    if (amount === null || (currency === 'IDR' && !registry?.fx)) return notAvailable;
+    if (amount === null || (currency === 'IDR' && !registry?.fx)) return 'N/A';
     const converted = currency === 'IDR' ? amount * registry!.fx!.rate : amount;
     return formatMoney[currency].format(converted) + (currency === 'SOL' ? ' SOL' : '');
+  }
+
+  function pnl(value: unknown): string {
+    const text = money(value);
+    const n = lpNumber(value);
+    if (isPrivat() || n === null || text === 'N/A' || n === 0) return text;
+    return '<span class="' + (n > 0 ? 'scan-positive' : 'scan-negative') + '">' + (n > 0 ? '+' : '') + text + '</span>';
   }
 
   function pct(value: unknown): string {
@@ -252,7 +259,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
       ${ranges || '<p class="muted">Snapshot rentang tidak tersedia.</p>'}
       ${stats([['Setoran', money(metrics.deposits)], ['Penarikan', money(metrics.withdrawals)], [pro ? 'Fee diklaim' : 'Fee/reward diklaim', money(metrics.claimed)],
         ...(closed ? [] : [['Nilai posisi', money(metrics.value)], ['Fee tersedia', money(metrics.available)]] as Array<[string, string]>),
-        [closed ? 'PnL terealisasi' : 'PnL posisi', money(metrics.pnl)], ['ROI', pct(metrics.roi)], ['Usia posisi', age],
+        [closed ? 'PnL terealisasi' : 'PnL posisi', pnl(metrics.pnl)], ['ROI', pct(metrics.roi)], ['Usia posisi', age],
         ['Bentuk likuiditas saat ini', closed ? notAvailable : pro ? proDistributionShape(currentRanges, pool.tick_spacing) : distributionShape(chain)],
         ['Dibuka', date(opened)], [closed ? 'Ditutup' : 'Snapshot nilai', date(closed ? ended : snapshotAt)]])}
       ${metrics.reconciled === false ? '<p class="muted">Arus dana dan PnL sumber belum cocok.</p>' : ''}
@@ -265,8 +272,8 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
     const fill = lpNumber(row.filled_pct);
     const deposit = closed ? (ask === null ? null : row[ask ? 'total_deposit_x' : 'total_deposit_y']) : row.input_amount;
     const maker = row[`total_${product === 'dlmm' ? 'bonus' : 'fee'}_${unit()}`];
-    const pnl = lpNumber(row[`${closed ? 'realized' : 'unrealized'}_pnl_${unit()}`]);
-    const check = closed ? cashflow(pnl, row[`total_deposit_${unit()}`], row[`total_withdrawal_${unit()}`], maker) : null;
+    const orderPnl = lpNumber(row[`${closed ? 'realized' : 'unrealized'}_pnl_${unit()}`]);
+    const check = closed ? cashflow(orderPnl, row[`total_deposit_${unit()}`], row[`total_withdrawal_${unit()}`], maker) : null;
     const amount = (value: unknown, token: unknown) => {
       const number = lpNumber(value);
       return isPrivat() ? '••••' : number === null ? notAvailable : `${priceFormat.format(number)} ${escHtml(token)}`;
@@ -281,7 +288,8 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         ['Setoran', amount(deposit, row.input_token)],
         [closed ? 'Input dikembalikan' : 'Sisa', amount(closed && ask !== null ? row[ask ? 'total_withdrawal_x' : 'total_withdrawal_y'] : row.total_unfilled_amount, row.input_token)],
         [closed ? 'Hasil diterima' : 'Estimasi hasil terisi', amount(closed ? row.received_output_amount : row.total_filled_amount, row.output_token)],
-        ['Fee maker', money(maker)], [closed ? 'PnL terealisasi' : 'PnL belum terealisasi', money(pnl)], ['Dibuka', date(row.opened_at)],
+        ...(closed ? [] : [['Nilai escrow order', money(lpSum([row['total_filled_amount_' + unit()], row['total_unfilled_amount_' + unit()]]))]] as Array<[string, string]>),
+        ['Fee maker', money(maker)], [closed ? 'PnL terealisasi' : 'PnL belum terealisasi', pnl(orderPnl)], ['Dibuka', date(row.opened_at)],
         ...(closed ? [['Ditutup', date(row.last_closed_at)]] as Array<[string, string]> : [])])}
       ${check?.matches === false ? '<p class="muted">Arus order dan PnL sumber belum cocok.</p>' : ''}
       ${!closed && typeof row.limit_order_address === 'string' && scannerAddress.test(row.limit_order_address) ?
@@ -326,7 +334,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         const id = pageKey(book, status, product, pool);
         poolDetails.set(id, { book, status, protocol: product, pool });
         const isExpanded = expanded.has(id);
-        const n = lpNumber(book === 'orders' ? group.total_orders : group.openPositionCount ?? group.positions_total);
+        const n = lpNumber(book === 'orders' ? group.total_orders : group.openPositionCount ?? group.positions_open ?? group.positions_total);
         const totalPnl = book === 'orders' ? group[`${closed ? 'realized' : 'unrealized'}_pnl_${unit()}`]
           : product === 'dlmm-pro' ? group[`pnl_${unit()}`] : unit() === 'sol' ? group.pnlSol : group.pnlUsd ?? group.pnl;
         const details = isExpanded ? bookRows(book, status, product, pool) : undefined;
@@ -345,7 +353,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         }
         return `<details class="card lp-center-pool" data-panel="${escAttr(id)}" ${isExpanded ? 'open' : ''}><summary>
           <span><strong>${escHtml(name)}</strong><small>${n === null ? '' : `${n} ${book === 'orders' ? 'order' : 'posisi'}`}${closed && (group.last_closed_at ?? group.lastClosedAt ?? group.last_activity_at) ? ` · ${date(group.last_closed_at ?? group.lastClosedAt ?? group.last_activity_at)}` : ''}</small></span>
-          <span><strong>${money(totalPnl)}</strong><small>PnL pool</small></span>${icons.chevronRight}</summary>
+          <span><strong>${pnl(totalPnl)}</strong><small>PnL pool</small>${closed ? '' : `<small>${book === 'orders' ? 'Escrow' : 'Nilai posisi'} · ${money(book === 'orders' ? group['total_current_value_' + unit()] : group[unit() === 'usd' ? 'balances' : product === 'dlmm' ? 'balancesSol' : 'balances_sol'])}</small>`}</span>${icons.chevronRight}</summary>
           ${details ? `<div class="lp-center-detail">
             <small class="muted">${frameStatus(details.paths[0])}${details.incomplete && items.size ? ' · Daftar sebagian' : ''}</small>
             ${book === 'orders' ? [...cohorts].map(([key, cohort]) => `<section class="lp-center-cohort">
@@ -415,8 +423,8 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
       <div class="between"><h2>Total PnL</h2><div class="row">
         <button class="btn-ghost lp-icon" data-privacy aria-label="Sembunyikan saldo" aria-pressed="${isPrivat()}">${isPrivat() ? icons.eyeOff : icons.eye}</button>
         <select data-currency aria-label="Mata uang">${['USD', 'SOL', 'IDR'].map(value => `<option ${value === currency ? 'selected' : ''}>${value}</option>`).join('')}</select></div></div>
-      <strong class="big-num">${money(values.total)}</strong>
-      ${stats([['Terealisasi dalam periode', money(values.realized)], ['Belum terealisasi · saat ini', money(values.unrealized)],
+      <strong class="big-num">${pnl(values.total)}</strong>
+      ${stats([['Terealisasi dalam periode', pnl(values.realized)], ['Belum terealisasi · saat ini', pnl(values.unrealized)],
         ['ROI periode + posisi aktif', pct(values.roi)], ['Win rate posisi/order ditutup', pct(winRate)]])}
       <div class="lp-center-controls" aria-label="Periode PnL">${lpPeriods.map((value, index) => `<button data-period="${value}" aria-pressed="${value === period}">${periods[index]}</button>`).join('')}</div>
       <small class="muted">${frameStatus(performance)} · DLMM dan DLMM Pro · PnL sebelum biaya jaringan dan sewa akun.</small>
@@ -427,7 +435,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
       <h3>PnL terealisasi kumulatif</h3>${chart(chartPath)}<small class="muted">${frameStatus(chartPath)} · WITA</small>
       ${chartDiffers ? '<small class="muted">Grafik mengikuti batas hari kalender WITA. Total periode mengikuti jendela berjalan Meteora.</small>' : ''}
     </section>
-    <div class="lp-center-metrics">${[['Nilai posisi LP', values.value], ['Fee tersedia', values.fees], ['Escrow limit order', values.escrow]].map(([label, value]) =>
+    <div class="lp-center-metrics">${[['Saldo spot wallet', values.wallet], ['Nilai posisi LP', values.value], ['Fee tersedia', values.fees], ['Escrow limit order', values.escrow], ['Menunggu penarikan · bagian escrow', values.pendingWithdrawal]].map(([label, value]) =>
       `<section class="card"><span class="muted">${label}</span><strong>${money(value)}</strong></section>`).join('')}</div>
     <p class="muted lp-center-sync">${frameStatus(balances)} · Saldo saat ini
       ${currency === 'IDR' ? ` · Kurs USD/IDR ${fx ? date(fx.at) : notAvailable}` : currency === 'SOL' ? ' · Valuasi SOL dari Meteora pada waktu peristiwa/snapshot' : ''}</p>
@@ -473,7 +481,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
     if (select && select.value !== selectedWallet) select.value = selectedWallet;
     const scan = root.querySelector<HTMLElement>('[data-screening-root]');
     if (scan && !scan.childElementCount) {
-      mountScreening(scan, deepPool, deepFrame);
+      mountScreening(scan, deepPool, deepFrame, registry?.wallets.some(wallet => wallet.address === selectedWallet) ? selectedWallet : undefined);
       deepPool = '';
     } else if (scan && deepPool) {
       openPool(deepPool, 'Detail pool', scannerFrames.find(value => value === deepFrame) ?? '1h');

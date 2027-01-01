@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runMigrations } from '../src/server/db/database.js';
 import { alertDefaults } from '../src/shared/lpAlerts.js';
-import { consumeScannerEvents, orderSignals, pnlSignals, rangeSignals } from '../src/server/services/lpAlertSignals.js';
-import { drainPush, queueAlert, readAlertState } from '../src/server/services/lpAlertStore.js';
-import { chartMarkup } from '../src/web/lib/screenChart.js';
+import { consumeScannerEvents, orderSignals, pnlSignals, rangeSignals, sourceHealth } from '../src/server/services/lpAlertSignals.js';
+import { alertSettings, drainPush, queueAlert, readAlertState } from '../src/server/services/lpAlertStore.js';
+import { chartRows, trendRuns } from '../src/web/lib/screenChart.js';
 import { scannerClient } from '../src/server/providers/screening.js';
 
 let db: Database.Database;
@@ -132,7 +132,50 @@ it('plots only confirmed matching segments and leaves gaps and flips open', () =
     { time: 1500, direction: 'bearish', resistance: 9, warmedUp: true, segment: 2 },
     { time: 1800, direction: 'bearish', resistance: 12, warmedUp: false, segment: 2 },
   ];
-  const paths = [...chartMarkup(candles, trend, '5m', 20, 0).html.matchAll(/scan-supertrend (.*?)" d="([^"]+)/g)];
-  expect(paths.map(([, side]) => side)).toEqual(['scan-bull', 'scan-bull', 'scan-bear', 'scan-bear']);
-  expect(paths.filter(([, , d]) => d.includes('V'))).toHaveLength(1);
+  const runs = trendRuns(chartRows(candles, null, trend, '5m'), '5m');
+  expect(runs.map(run => [run.side, run.data.map(point => point.time)])).toEqual([
+    ['bullish', [300, 600]], ['bearish', [900]], ['bearish', [1500]],
+  ]);
+});
+
+it('emits one grace-qualified source incident and one recovery across database reopen', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'fintrack-source-test-'));
+  const file = join(folder, 'db.sqlite');
+  db.close();
+  try {
+    db = new Database(file);
+    runMigrations(db);
+    sourceHealth(db, 'Pro', 'timeout', now);
+    sourceHealth(db, 'Pro', 'ok', now + 10_000);
+    sourceHealth(db, 'Pro', 'timeout', now + 20_000);
+    sourceHealth(db, 'Pro', 'auth_error', now + 30_000);
+    expect(types()).toEqual([]);
+    db.close();
+    db = new Database(file);
+    sourceHealth(db, 'Pro', 'timeout', now + 320_000);
+    sourceHealth(db, 'Pro', 'timeout', now + 360_000);
+    sourceHealth(db, 'Pro', 'ok', now + 370_000);
+    sourceHealth(db, 'Pro', 'ok', now + 380_000);
+    expect(types()).toEqual(['stale', 'recovered']);
+  } finally {
+    db.close();
+    db = new Database(':memory:');
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it('compares ROI against 3% and retains a legacy USD threshold', () => {
+  const row = (pnl: number, at: number) => ({ updatedAt: at / 1000, pnlUsd: pnl,
+    allTimeDeposits: { total: { usd: 1000 } }, allTimeWithdrawals: { total: { usd: 0 } },
+    allTimeFees: { total: { usd: 0 } }, unrealizedPnl: {
+      balances: 1000 + pnl, unclaimedFeeTokenX: { usd: 0 }, unclaimedFeeTokenY: { usd: 0 },
+      unclaimedRewardTokenX: { usd: 0 }, unclaimedRewardTokenY: { usd: 0 },
+    } });
+  pnlSignals(db, context('pct'), alertSettings(db), row(3, now), false);
+  expect(types()).toEqual([]);
+  pnlSignals(db, context('pct', 1000), alertSettings(db), row(30, now + 1000), false);
+  expect(types()).toEqual(['take_profit']);
+  db.prepare('INSERT INTO lp_alert_rules VALUES (?,?)').run('global', JSON.stringify({ unit: 'usd', takeProfit: 3 }));
+  pnlSignals(db, context('legacy'), alertSettings(db), row(3, now), false);
+  expect(types()).toEqual(['take_profit', 'take_profit']);
 });

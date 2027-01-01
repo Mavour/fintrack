@@ -1,10 +1,12 @@
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { lpPeriods, lpProtocols, lpRecord, lpResources, lpTimezone, type LpRead } from '../../shared/lpCenter.js';
+import { lpPeriods, lpProtocols, lpRecord, lpSum, lpResources, lpTimezone, type LpRead } from '../../shared/lpCenter.js';
 import { isSolanaAddress } from '../services/address.js';
 import { listWallets } from '../services/walletRegistry.js';
 import { fetchDlmmPositionDetails } from '../providers/meteoraDlmm.js';
+import { readAlertState } from '../services/lpAlertStore.js';
+import { fresh, sourceOutcome } from '../services/lpAlertSignals.js';
 import { lpClosedStats } from '../services/lpCenterClosed.js';
 
 const address = z.string().min(32).max(44).refine(isSolanaAddress, 'Alamat Solana tidak valid.');
@@ -93,17 +95,29 @@ export function registerLpCenterRoutes(app: FastifyInstance, db: Database.Databa
             get(lpCenterSource({ ...q, resource, protocol, page, pool, status }, protocol === 'dlmm' && resource === 'positions' && !pool ? 50 : 100)), cutoff, performance);
         } else {
           const response = await fetch(key, { signal: AbortSignal.timeout(8_000) });
-          if (!response.ok) throw new Error(`Meteora HTTP ${response.status}`);
+          if (!response.ok) throw Object.assign(new Error(`Meteora HTTP ${response.status}`), { status: response.status });
           value = await response.json();
           const record = lpRecord(value);
           const rows = q.resource === 'chart' || q.resource === 'calendar' ? 'data_points'
             : q.resource === 'orders' || (q.resource === 'positions' && q.protocol === 'dlmm-pro') ? 'data'
               : q.resource === 'positions' ? (q.pool ? 'positions' : 'pools') : null;
           if (rows ? !Array.isArray(record[rows]) : Object.keys(record).length === 0) throw new Error('Data Meteora tidak lengkap');
+          if (q.resource === 'balances') {
+            const spot = db.prepare(`SELECT CASE WHEN count(value_usd)=count(*) AND min(datetime(p.synced_at)) >= datetime('now','-15 minutes') THEN sum(value_usd) END AS usd
+              FROM wallet_positions p JOIN wallets w ON w.id=p.wallet_id
+              WHERE w.address=? AND w.network_type='solana' AND p.kind='token'
+                AND p.chain_id='solana'`).get(q.wallet) as { usd: number | null };
+            const pending = lpProtocols.map(protocol => readAlertState<{ at: number; usd: number | null; sol: number | null }>(
+              db, 'withdrawal:' + protocol + ':' + q.wallet));
+            const valueOf = (unit: 'usd' | 'sol') => lpSum(pending.map(snapshot =>
+              snapshot && fresh(now, snapshot.at, 180_000) ? snapshot[unit] : null));
+            value = { ...record, wallet_available_usd: spot.usd,
+              pending_withdrawal_usd: valueOf('usd'), pending_withdrawal_sol: valueOf('sol') };
+          }
         }
         frame = { state: 'ready', at: new Date().toISOString(), value };
-      } catch {
-        frame = { state: previous?.value ? 'stale' : 'unavailable', at: previous?.at ?? null, value: previous?.value ?? null };
+      } catch (error) {
+        frame = { reason: sourceOutcome(error), state: previous?.value ? 'stale' : 'unavailable', at: previous?.at ?? null, value: previous?.value ?? null };
       }
       cache.delete(key);
       cache.set(key, frame);

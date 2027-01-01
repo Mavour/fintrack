@@ -1,17 +1,17 @@
 import 'dotenv/config';
+import { lpAlertPath } from '../shared/lpAlerts.js';
 import Database from 'better-sqlite3';
 import { setTimeout as pause } from 'node:timers/promises';
 import { Connection, PublicKey } from '@solana/web3.js';
-import { lpAlertPath } from '../shared/lpAlerts.js';
-import { lpNumber, lpRecord, lpRows, lpProtocols } from '../shared/lpCenter.js';
+import { lpNumber, lpRecord, lpRows, lpProtocols, lpSum } from '../shared/lpCenter.js';
 import { mintLabel, scannerAddress } from '../shared/screening.js';
 import { logger } from './logger.js';
-import { scannerClient } from './providers/screening.js';
+import { scannerAccount, scannerClient } from './providers/screening.js';
 import { fetchDlmmPositionDetails } from './providers/meteoraDlmm.js';
 import { lpCenterSource } from './routes/lpCenter.js';
 import { listWallets } from './services/walletRegistry.js';
 import { alertSettings, drainPush, readAlertState, saveAlertState, vapidDetails } from './services/lpAlertStore.js';
-import { consumeScannerEvents, fresh, orderSignals, pnlSignals, proximity, rangeSignals, trigger, watchSignals } from './services/lpAlertSignals.js';
+import { consumeScannerEvents, fresh, orderSignals, pnlSignals, proximity, rangeSignals, sourceHealth, sourceOutcome, watchSignals } from './services/lpAlertSignals.js';
 
 const db = new Database(process.env.DATABASE_PATH ?? './data/app.db', { fileMustExist: true });
 db.pragma('foreign_keys=ON');
@@ -27,21 +27,6 @@ const subscriptions = new Map<string, number>();
 let wakeAt = 0;
 const interval = Math.min(120_000, Math.max(5000, Number(process.env.LP_ALERT_POLL_MS) || 10000));
 const wallets = () => listWallets(db).filter(row => row.network_type === 'solana');
-const saved = (source: string) => readAlertState<number>(db, 'health:' + source);
-
-function health(source: string, ok: boolean) {
-  const now = Date.now();
-  const key = 'health:' + source;
-  const firstFailure = readAlertState<number>(db, key + ':failure');
-  if (ok) {
-    saveAlertState(db, key, now);
-    if (firstFailure) db.prepare('DELETE FROM lp_alert_state WHERE key=?').run(key + ':failure');
-  } else if (!firstFailure) saveAlertState(db, key + ':failure', now);
-  if (ok || now - (saved(source) ?? firstFailure ?? now) > Math.max(60_000, interval * 3)) trigger(db, {
-    key, pair: source, href: lpAlertPath + '?alerts=1', occurred: now, observed: now,
-  }, 'stale', !ok, 'Periksa status sumber data dan koneksi worker.', alertSettings(db), true);
-}
-
 async function read(query: Parameters<typeof lpCenterSource>[0], size = 100) {
   const response = await fetch(lpCenterSource(query, size), { signal: AbortSignal.timeout(4000), redirect: 'error' });
   if (!response.ok) {
@@ -148,6 +133,7 @@ async function indexedPositions(protocol: typeof lpProtocols[number]) {
 async function indexOrders(protocol: typeof lpProtocols[number], closed: boolean) {
   for (const { address: wallet } of wallets()) {
     const base = { ...query(wallet, protocol), resource: 'orders' as const, status: closed ? 'closed' as const : 'open' as const };
+    const pending = new Map<string, Record<string, unknown>>();
     const groups = closed ? lpRows((await read(base)).data) : await pages(base, 'data');
     for (const group of groups) {
       const meta = lpRecord(group.pool);
@@ -172,6 +158,7 @@ async function indexOrders(protocol: typeof lpProtocols[number], closed: boolean
         const signature = row.opened_at_signature;
         const fill = lpNumber(row.filled_pct);
         if (typeof id !== 'string' || !scannerAddress.test(id) || typeof signature !== 'string' || !signature || fill === null) continue;
+        if (!closed && fill === 100) pending.set(id + ':' + signature, row);
         const occurred = closed ? Number(row.last_closed_at) * 1000 : now;
         if (!fresh(now, occurred, 3_600_000)) continue;
         const c = { key: `${id}:${signature}`, pair: String(meta.pair_name ?? mintLabel(pool)),
@@ -191,6 +178,11 @@ async function indexOrders(protocol: typeof lpProtocols[number], closed: boolean
         }
       }
     }
+    if (!closed) saveAlertState(db, 'withdrawal:' + protocol + ':' + wallet, {
+      at: Date.now(),
+      usd: lpSum([...pending.values()].map(row => row.total_filled_amount_usd)),
+      sol: lpSum([...pending.values()].map(row => row.total_filled_amount_sol)),
+    });
   }
 }
 
@@ -200,6 +192,25 @@ async function scannerFeed() {
   const page = await scanner('/events', new URLSearchParams({ after: String(cursor), limit: '100' }));
   consumeScannerEvents(db, page, Date.now());
   return page.hasMore === true;
+}
+
+async function syncScannerProfile() {
+  if (!scanner) return;
+  const rows = wallets();
+  const selected = readAlertState<string>(db, 'scanner:wallet');
+  const wallet = rows.find(row => row.address === selected)?.address ?? rows[0]?.address ?? null;
+  const latest = await scanner('/profile', undefined, scannerAccount);
+  const profile = lpRecord(latest.profile);
+  const prior = new Map(lpRows(profile.watchlist).map(row => [row.address, row.product]));
+  const watches = db.prepare("SELECT substr(key,7) AS address FROM lp_alert_state WHERE key LIKE 'watch:%' ORDER BY value DESC LIMIT 15").all() as { address: string }[];
+  const watchlist = lpRows(await Promise.all(watches.map(async ({ address }) => {
+    const product = prior.get(address) ?? lpRecord((await scanner('/pools/' + address).catch(() => null))?.pool).product;
+    return { address, product };
+  }))).filter(row => row.product === 'dlmm' || row.product === 'dlmm-pro');
+  const filters = lpRecord(profile.filters);
+  if ((profile.wallet ?? null) === wallet && watches.length === prior.size &&
+      watchlist.every(row => prior.get(row.address) === row.product)) return;
+  await scanner('/profile', undefined, scannerAccount, { wallet, watchlist, filters });
 }
 
 let watchIndex = 0;
@@ -222,15 +233,16 @@ async function loop(name: string, delay: number, run: () => Promise<unknown>, wa
     let more = false, backoff = 0;
     try {
       more = await run() === true;
-      health(name, true);
+      sourceHealth(db, name, 'ok', Date.now());
       failures = 0;
     } catch (error) {
       const upstream = error as { status?: number; wait?: number };
       failures++;
-      health(name, false);
+      const outcome = sourceOutcome(error);
+      sourceHealth(db, name, outcome, Date.now());
       backoff = Math.min(120_000, delay * 2 ** Math.min(5, failures));
       backoff = Math.max(backoff, upstream.wait ?? 0);
-      logger.warn({ source: name, status: upstream.status }, 'LP alert source delayed');
+      logger.warn({ source: name, outcome, status: upstream.status }, 'LP alert source delayed');
     }
     const deadline = Math.max(Date.now() + (more ? 25 : 50), began + (more ? 0 : Math.max(delay, backoff)));
     while (!stopped && Date.now() < deadline) {
@@ -241,12 +253,10 @@ async function loop(name: string, delay: number, run: () => Promise<unknown>, wa
 }
 
 async function scannerHealth() {
-  if (scanner && (await scanner('/health')).healthy !== true) throw new Error('Scanner heartbeat delayed');
+  if (scanner && (await scanner('/health')).healthy !== true) throw Object.assign(new Error('Scanner heartbeat delayed'), { code: 'stale' });
 }
 
 logger.info({ scanner: !!scanner, push: !!push, ws: !!ws, interval }, 'LP alert worker started');
-const priorHeartbeat = readAlertState<number>(db, 'heartbeat');
-if (priorHeartbeat && Date.now() - priorHeartbeat > 60_000) health('Worker', false);
 try {
   await Promise.all([
     loop('Worker', 1000, async () => {
@@ -255,6 +265,7 @@ try {
     }),
     loop('ScreeningLP feed', 1000, scannerFeed),
     loop('ScreeningLP watchlist', 3000, watchPools),
+    loop('ScreeningLP profil', 30_000, syncScannerProfile),
     loop('ScreeningLP worker', 5000, scannerHealth),
     loop('DLMM RPC', interval, classicRanges, true),
     ...lpProtocols.flatMap(product => [

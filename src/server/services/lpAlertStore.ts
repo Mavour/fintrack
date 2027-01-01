@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import webpush from 'web-push';
-import { alertDefaults, alertLabels, lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
+import { alertDefaults, amountRules, alertLabels, lpAlertPath, type AlertSettings, type AlertType } from '../../shared/lpAlerts.js';
 
 export function readAlertState<T>(db: Database.Database, key: string): T | undefined {
   const row = db.prepare('SELECT value FROM lp_alert_state WHERE key=?').get(key) as { value: string } | undefined;
@@ -17,7 +17,12 @@ export function alertSettings(db: Database.Database, ...scopes: string[]): Alert
     const row = query.get(scope) as { settings: string } | undefined;
     if (!row) return settings;
     const change = JSON.parse(row.settings) as Partial<AlertSettings>;
-    return { ...settings, ...change, types: { ...settings.types, ...change.types } };
+    const units = { ...settings.units };
+    for (const rule of amountRules) {
+      if (change.units?.[rule]) units[rule] = change.units[rule];
+      else if (change.unit) units[rule] = change.unit;
+    }
+    return { ...settings, ...(scope === 'global' && change.unit ? { takeProfit: null } : {}), ...change, units, types: { ...settings.types, ...change.types } };
   }, alertDefaults);
 }
 

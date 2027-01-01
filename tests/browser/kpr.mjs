@@ -122,6 +122,13 @@ try {
   assert.equal(await page.getByText('Dengan ekstra',{exact:true}).isVisible(),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
   await page.getByRole('link', {name: 'Kembali ke ringkasan KPR',exact:false}).click();
+  const shots = process.env.FINTRACK_LP_SCREENSHOTS;
+  if (shots) {
+    fs.mkdirSync(shots, { recursive: true });
+    await page.locator('.kpr-balance').waitFor();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(shots, 'kpr-' + engine.name() + '.png') });
+  }
   await page.getByRole('link', { name: 'Kembali ke Kelola', exact: false }).click();
   await link.waitFor();
   assert.equal(await page.locator('[data-kpr]').count(), 0);

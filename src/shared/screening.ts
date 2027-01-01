@@ -11,3 +11,18 @@ const symbols: Record<string, string> = {
 export function mintLabel(mint: string) {
   return symbols[mint] ?? `${mint.slice(0, 5)}…${mint.slice(-4)}`;
 }
+
+export const screeningRanges = {
+  Volume5mUsd: 'Volume 5m · USD', Volume1hUsd: 'Volume 1h · USD', Volume6hUsd: 'Volume 6h · USD', Volume24hUsd: 'Volume 24h · USD',
+  MarketCapUsd: 'Market cap · USD', FdvUsd: 'FDV · USD', TvlUsd: 'TVL · USD',
+  PoolAgeSec: 'Umur pool · detik', TokenAgeSec: 'Umur token · detik', Holders: 'Holder',
+  Transactions: 'Transaksi pool', Traders: 'Trader pool', OrganicScore: 'Skor organik', FeeTvlPct: 'Fee / TVL · %',
+  BinStepBps: 'Bin step · bps', TickSpacing: 'Tick spacing Pro', BaseFeePct: 'Fee dasar · %',
+  DynamicFeePct: 'Fee dinamis · %', StDistancePct: 'Jarak Supertrend · %',
+} as const;
+export const screeningBounds = Object.keys(screeningRanges).flatMap(key => ['min' + key, 'max' + key]);
+export const screeningSorts = {
+  distance: 'Jarak Supertrend', volume: 'Volume', tvl: 'TVL pool', feeTvl: 'Fee / TVL',
+  marketCap: 'Market cap', age: 'Umur pool', organic: 'Skor organik', newest: 'Pool terbaru',
+  fdv: 'FDV', holders: 'Holder', transactions: 'Transaksi', traders: 'Trader', baseFee: 'Fee dasar', dynamicFee: 'Fee dinamis',
+} as const;

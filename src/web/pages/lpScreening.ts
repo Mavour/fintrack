@@ -1,10 +1,10 @@
 import { lpNumber, lpRecord, lpRows, type LpRecord } from '../../shared/lpCenter.js';
-import { mintLabel, scannerAddress, scannerFrames, type ScannerFrame } from '../../shared/screening.js';
+import { mintLabel, scannerAddress, scannerFrames, screeningBounds, screeningRanges, screeningSorts, type ScannerFrame } from '../../shared/screening.js';
 import { icons } from '../components/icons.js';
 import { openModal } from '../components/modal.js';
 import { api, isApiReadPaused } from '../lib/api.js';
 import { escAttr, escHtml } from '../lib/escape.js';
-import { chartMarkup, chartPrice } from '../lib/screenChart.js';
+import { chartRows, chartPrice, mountTradingChart } from '../lib/screenChart.js';
 import { openAlertSettings } from './lpAlerts.js';
 
 const apiPath = '/api/lp-screening';
@@ -37,6 +37,11 @@ function info(entries: [string, string][]) {
 }
 const button = (name: string, key: string, selected: boolean) =>
   `<button data-${name}="${escAttr(key)}" aria-pressed="${selected}">${escHtml(key)}</button>`;
+const sourceLabel = (value: unknown) => ({
+  ok: 'Tersedia', empty: 'Kosong', pending: 'Menunggu data', unsupported: 'Tidak didukung',
+  timeout: 'Timeout', auth_error: 'Autentikasi gagal', stale: 'Tertunda', unavailable: 'Tidak tersedia',
+  rate_limited: 'Dibatasi penyedia', not_found: 'Pool tidak ditemukan',
+}[String(value)] ?? '');
 const stateLabel = (state: unknown) => state === 'live' ? 'Live' : state === 'cache' ? 'Cache' : state === 'stale' ? 'Data terakhir' : 'Tidak tersedia';
 
 async function read(path: string) {
@@ -44,19 +49,29 @@ async function read(path: string) {
   return isApiReadPaused() && response.value ? { ...response, state: 'stale' } : response;
 }
 
-export function mountScreening(host: HTMLElement, initialPool?: string, initialFrame?: string) {
+export function mountScreening(host: HTMLElement, initialPool?: string, initialFrame?: string, wallet?: string) {
   const deepFrame = scannerFrames.find(key => key === initialFrame);
   let frame: ScannerFrame = deepFrame ?? '1h';
   let mode = 'limit-order', filter = 'near', sort = 'distance', offset = 0, security = 'any', product = 'all';
-  let proximity = 5, serial = 0, total = 0;
+  let proximity = 5, serial = 0, total = 0, nextOffset: number | null = null;
+  const presets = { 'high-volume': 'Top Volume', early: 'Early Coins', 'low-cap': 'Low Cap', all: 'Semua',
+    watchlist: 'Watchlist', positions: 'Posisi aktif', orders: 'Order aktif', custom: 'Custom' };
+  const savedKey = 'fintrack-screening-filters';
+  let criteria = new URLSearchParams(localStorage.getItem(savedKey) ?? '');
+  if (scannerFrames.some(key => key === criteria.get('timeframe'))) frame = deepFrame ?? criteria.get('timeframe') as ScannerFrame;
+  if (criteria.get('sort') && Object.hasOwn(screeningSorts, criteria.get('sort')!)) sort = criteria.get('sort')!;
+  product = criteria.get('product') || 'all';
+  security = criteria.get('security') || 'any';
+  proximity = Number(criteria.get('nearPct') ?? 5);
+  const activeCount = () => [...criteria.keys()].filter(key => screeningBounds.includes(key) || key === 'quote').length +
+    Number(product !== 'all') + Number(security !== 'any') + Number(criteria.get('category') != null && criteria.get('category') !== 'all');
   host.innerHTML = `<section class="scan-stack"><div class="between"><h2>Screening</h2><div class="lp-sheet-actions">
     <button class="btn-ghost lp-icon" data-scan-refresh aria-label="Segarkan screening">${icons.refresh}</button><button data-scan-settings>Filter</button></div></div>
-    <div class="lp-center-controls" data-modes></div><div data-results aria-live="polite"></div></section>`;
+    <div class="lp-center-controls" data-modes></div><div data-results aria-live="polite"></div><small data-coverage class="muted" role="status"></small></section>`;
   const results = host.querySelector<HTMLElement>('[data-results]')!;
   const modes = host.querySelector<HTMLElement>('[data-modes]')!;
   const filterLabels = { near: 'Dekat', support: 'Support', new: 'Baru', all: 'Semua' };
-  const sorts = { pool: 'Pool', marketCap: 'Market cap', support: 'Support per kuotasi', distance: 'Jarak',
-    liquidity: 'Likuiditas aktif', tvl: 'TVL pool', volume: 'Volume 24j' };
+  const sorts = screeningSorts;
   async function load() {
     const id = ++serial;
     modes.innerHTML = `<button data-mode="dlmm" aria-pressed="${mode === 'dlmm'}">DLMM</button>
@@ -64,12 +79,16 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     results.setAttribute('aria-busy', 'true');
     if (!results.childElementCount) results.textContent = 'Memuat ScreeningLP…';
     try {
-      const search = new URLSearchParams({ mode, filter, sort, timeframe: frame, nearPct: String(proximity), offset: String(offset), security, product });
+      const search = new URLSearchParams(criteria);
+      Object.entries({ mode, filter, sort, timeframe: frame, nearPct: String(proximity), offset: String(offset), security, product })
+        .forEach(([key, value]) => search.set(key, value));
       const reply = await read(apiPath + '?' + search);
       if (id !== serial || !host.isConnected) return;
       const value = lpRecord(reply.value);
       const rows = lpRows(value.data);
       total = lpNumber(value.total) ?? 0;
+      nextOffset = Object.hasOwn(value, 'nextOffset') ? lpNumber(value.nextOffset) : offset + 25 < total ? offset + 25 : null;
+      host.querySelector('[data-scan-settings]')!.textContent = activeCount() ? 'Filter · ' + activeCount() : 'Filter';
       results.innerHTML = `<div class="scan-stack">
         <div class="card scan-support"><span class="muted">Supertrend · ${frame}</span><strong>${format(value.nearTotal)} dekat support</strong>
           <small>${stateLabel(reply.state)}${value.asOf ? ' · ' + when(value.asOf) : ''}</small></div>
@@ -78,7 +97,7 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
           <select aria-label="Timeframe screening" data-frame>${scannerFrames.map(key => `<option ${key === frame ? 'selected' : ''}>${key}</option>`).join('')}</select></div>
         <label class="scan-sort">Urutkan <select data-sort>${Object.entries(sorts).map(([key, label]) =>
           `<option value="${key}" ${sort === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-        <div class="card scan-list"><div class="scan-grid scan-list-head"><span>Pool / MC</span><span>Support</span><span>Jarak</span></div>
+        <small class="muted">${reply.value ? format(total) + ' hasil · ' + (rows.length ? (offset + 1) + '–' + (offset + rows.length) : '0') + ' · Katalog ScreeningLP' : ''}</small><div class="card scan-list"><div class="scan-grid scan-list-head"><span>Pool / MC</span><span>Support</span><span>Jarak</span></div>
           ${rows.map(row => {
             const pool = lpRecord(row.pool), trend = lpRecord(row.scanner);
             if (typeof pool.address !== 'string' || !scannerAddress.test(pool.address)) return '';
@@ -90,7 +109,7 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
           }).join('') || `<p class="empty muted">${reply.reason === 'unconfigured' ? 'ScreeningLP belum dikonfigurasi.' :
             reply.value ? 'Tidak ada pool untuk filter ini.' : 'ScreeningLP belum dapat dihubungi.'}</p>`}
         </div><div class="lp-center-controls">${offset ? '<button data-page="-25">Sebelumnya</button>' : ''}
-          ${offset + 25 < total ? '<button data-page="25">Berikutnya</button>' : ''}</div></div>`;
+          ${nextOffset !== null ? '<button data-page="25">Berikutnya</button>' : ''}</div></div>`;
     } catch {
       if (id === serial) results.textContent = 'ScreeningLP belum dapat dihubungi.';
     } finally { if (id === serial) results.removeAttribute('aria-busy'); }
@@ -112,17 +131,58 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
       return;
     }
     if (data.scanSettings !== undefined) {
-      const modal = openModal('Filter screening', `<form class="scan-stack"><label>Jarak maksimum ke support (%)<input name="near" type="number" min="0" max="25" step="0.1" value="${proximity}" required></label>
-        <label>Produk<select name="product">${['all', 'dlmm', 'dlmm-pro'].map(key =>
-          `<option value="${key}" ${key === product ? 'selected' : ''}>${key === 'all' ? 'Semua' : key.toUpperCase()}</option>`).join('')}</select></label>
-        <label><input name="security" type="checkbox" ${security === 'any' ? '' : 'checked'}> Saring menurut authority, konsentrasi, dan lock yang dilaporkan</label>
-        <button class="btn-primary">Terapkan</button></form>`);
-      modal.el.querySelector('form')!.onsubmit = event => {
+      const opts = (values: Record<string, string>, selected: string | null) => Object.entries(values).map(([key, label]) =>
+        `<option value="${key}" ${key === selected ? 'selected' : ''}>${label}</option>`).join('');
+      const category = criteria.get('category') ?? 'all';
+      const modal = openModal('Filter screening', `<form class="scan-stack">
+        <div class="scan-form-grid">
+          <label>Preset<select name="category">${opts(presets, category)}</select></label>
+          <label>Protokol<select name="product">${opts({ all: 'Semua', dlmm: 'DLMM', 'dlmm-pro': 'DLMM Pro' }, product)}</select></label>
+          <label>Kuotasi<select name="quote">${opts({ '': 'Semua', SOL: 'SOL', USDC: 'USDC', USDT: 'USDT' }, criteria.get('quote'))}</select></label>
+          <label>Timeframe<select name="timeframe">${opts(Object.fromEntries(scannerFrames.map(key => [key, key])), frame)}</select></label>
+          <label>Jendela aktivitas<select name="activityWindow">${opts({ '5m': '5m', '1h': '1h', '6h': '6h', '24h': '24h' }, criteria.get('activityWindow') ?? '24h')}</select></label>
+          <label>Urutan<select name="sortDirection">${opts({ '': 'Default', asc: 'Menaik', desc: 'Menurun' }, criteria.get('sortDirection'))}</select></label>
+          <label>Jarak maksimum ke support (%)<input name="nearPct" type="number" min="0" max="25" step="any" value="${proximity}" required></label>
+        </div>
+        <label><input name="security" type="checkbox" ${security === 'any' ? '' : 'checked'}> Saring menurut authority, konsentrasi dan lock</label>
+        <details><summary>Rentang metrik</summary><div class="scan-stack">${Object.entries(screeningRanges).map(([suffix, label]) => `<div><strong>${label}</strong><div class="scan-form-grid">${['min', 'max'].map(bound => `<label>${bound === 'min' ? 'Min' : 'Maks'}<input name="${bound + suffix}" type="number" min="0" max="1000000000000000" step="any" value="${escAttr(criteria.get(bound + suffix) ?? '')}"></label>`).join('')}</div></div>`).join('')} </div></details>
+        <p data-filter-status role="status"></p><div class="lp-center-controls"><button type="button" data-reset>Reset</button>
+        <button class="btn-primary">Terapkan</button><button class="btn-primary" name="save">Simpan &amp; terapkan</button></div></form>`);
+      const form = modal.el.querySelector<HTMLFormElement>('form')!;
+      form.querySelector<HTMLButtonElement>('[data-reset]')!.onclick = () => {
+        localStorage.removeItem(savedKey);
+        criteria = new URLSearchParams();
+        proximity = 5; product = 'all'; security = 'any'; offset = 0;
+        frame = '1h'; filter = 'all'; sort = 'volume';
+        modal.close();
+        void load();
+      };
+      form.onsubmit = event => {
         event.preventDefault();
-        const options = new FormData(event.currentTarget as HTMLFormElement);
-        proximity = Number(options.get('near'));
+        const options = new FormData(form);
+        for (const key of Object.keys(screeningRanges)) {
+          const min = options.get('min' + key), max = options.get('max' + key);
+          if (min && max && Number(min) > Number(max)) {
+            form.querySelector('[data-filter-status]')!.textContent = 'Min harus ≤ maks · ' + screeningRanges[key as keyof typeof screeningRanges];
+            return;
+          }
+        }
+        proximity = Number(options.get('nearPct'));
         product = String(options.get('product'));
         security = options.has('security') ? 'authority-and-lock' : 'any';
+        frame = options.get('timeframe') as ScannerFrame;
+        criteria = new URLSearchParams();
+        for (const [key, value] of options) if (value && key !== 'security') criteria.set(key, String(value));
+        const selected = criteria.get('category');
+        if (selected !== category) {
+          filter = 'all';
+          sort = selected === 'early' ? 'newest' : selected === 'low-cap' ? 'marketCap' : 'volume';
+          if (selected === 'low-cap' && !criteria.has('sortDirection')) criteria.set('sortDirection', 'asc');
+        }
+        if (selected === 'custom') criteria.set('category', 'all');
+        criteria.set('security', security);
+        criteria.set('sort', sort);
+        if ((event.submitter as HTMLButtonElement | null)?.name === 'save') localStorage.setItem(savedKey, String(criteria));
         offset = 0;
         modal.close();
         void load();
@@ -131,39 +191,78 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     }
     if (data.mode) { mode = data.mode; filter = mode === 'dlmm' ? 'all' : 'near'; sort = mode === 'dlmm' ? 'volume' : 'distance'; offset = 0; }
     else if (data.filter) { filter = data.filter; offset = 0; }
-    else if (data.page) offset = Math.min(Math.max(0, total - 1), Math.max(0, offset + Number(data.page)));
+    else if (data.page) offset = Math.min(Math.max(0, total - 1), Math.max(0, (Number(data.page) > 0 ? nextOffset ?? offset : offset - 25)));
     else if (data.scanRefresh === undefined) return;
     void load();
   };
   void load();
+  if (wallet) void api.put(apiPath + '/wallet', { wallet }).catch(() => undefined);
+  void read(apiPath + '/coverage').then(reply => {
+    if (!host.isConnected) return;
+    const data = lpRecord(reply.value), health = lpRecord(data.worker), detail = lpRecord(data.portfolio);
+    const active = lpNumber(health.activePools), pending = lpNumber(health.backlog);
+    const notes = [active === null ? '' : format(active) + ' pool dipantau',
+      pending === null ? '' : format(pending) + ' menunggu pemindaian',
+      detail.truncated === true ? 'Cakupan wallet sebagian' : '',
+      reply.state === 'stale' || data.healthy === false ? 'Pemindai tertunda' : ''].filter(Boolean);
+    host.querySelector('[data-coverage]')!.textContent = notes.join(' · ');
+  }).catch(() => undefined);
   if (initialPool && scannerAddress.test(initialPool)) openPool(initialPool, 'Detail pool', frame);
 }
 
 export function openPool(address: string, title: string, initial: ScannerFrame) {
-  let frame = initial, interval = '1h', tab = 'Aktivitas', scope = 'pool', count = 40, offset = 0;
-  let summary: LpRecord = {}, meta: LpRecord = {}, status: unknown, selected: number | null = null;
+  let frame = initial, interval = '1h', tab = 'Aktivitas', scope = 'pool';
+  let summary: LpRecord = {}, meta: LpRecord = {}, status: unknown;
   let watch = false, serial = 0, tabSerial = 0;
+  let history: LpRecord[] = [], nextBefore: number | null = null, loadingOlder = false;
+  const options = { volume: true, trend: true, log: false };
+  let priceView = 'quote';
   const extra = new Map<string, LpRecord>();
   const modal = openModal(title, `<section class="scan-stack"><div data-pool-header></div>
-    <div class="card scan-chart-card"><div class="lp-center-controls scan-chart-tools" data-chart-tools></div>
+    <div class="card scan-chart-card"><div class="scan-chart-tools" data-chart-tools></div><div data-chart-settings hidden></div>
       <div data-candle-surface tabindex="0" aria-label="Grafik harga. Gunakan panah untuk menggeser dan tombol plus atau minus untuk zoom."></div>
-      <small data-crosshair class="muted"></small><div class="between scan-context" data-signal></div></div>
+      <small data-crosshair class="muted"></small><small data-series-note class="muted"></small><div class="between scan-context" data-signal></div></div>
     <div class="lp-center-metrics" data-pool-metrics></div>
     <div class="lp-center-controls" data-detail-tabs></div><div data-tab-content></div><p class="muted" role="status" data-pool-status></p>
     <div class="lp-center-controls" data-pool-actions></div></section>`, { sheet: true, refresh: () => { extra.clear(); void load(); void loadTab(); } });
   const element = (name: string) => modal.el.querySelector<HTMLElement>(`[data-${name}]`)!;
   const surface = element('candle-surface');
   const source = apiPath + '/' + address + '/';
-  let chart = chartMarkup([], [], frame, count, offset);
+  const chart = mountTradingChart(surface, element('crosshair'), () => void older());
+  const dialog = modal.el.closest('dialog')!;
+  dialog.addEventListener('close', () => chart.destroy(), { once: true });
   const candles = () => lpRecord(summary.candles);
   const indicator = () => lpRecord(summary.indicator);
   const signal = () => lpRecord(summary.scanner);
   const quote = () => unit(meta);
-  function drawChart() {
-    chart = chartMarkup(candles().data, indicator().data, frame, count, offset);
-    surface.innerHTML = chart.html;
-    const bar = selected === null ? undefined : chart.visible[selected];
-    element('crosshair').textContent = bar ? `${when(bar.time)} · O ${chartPrice(bar.open)} · H ${chartPrice(bar.high)} · L ${chartPrice(bar.low)} · C ${chartPrice(bar.close)} ${quote()} · ${format(bar.volume, usd)}` : 'Candle tertutup · Volume USD';
+  function drawChart(preserve = true) {
+    const data = priceView === 'quote' ? chartRows(history, candles().current, indicator().data, frame) : [];
+    chart.set(data, frame, quote(), priceView === 'quote' ? lpNumber(signal().price) : null, options, preserve);
+    const freshness = [sourceLabel(candles().status), sourceLabel(candles().upstreamStatus)].filter(Boolean);
+    element('series-note').textContent = priceView === 'usd' ? 'OHLCV historis dalam USD tidak tersedia.' :
+      data.length ? 'Meteora · Kuotasi pool · Volume USD · WITA' + (data.at(-1)?.live ? ' · Candle abu-abu sementara' : ' · Candle tertutup') + (freshness.length ? ' · ' + [...new Set(freshness)].join(' / ') : '') :
+        'Riwayat candle N/A.';
+  }
+  async function older() {
+    const before = nextBefore;
+    if (loadingOlder || before === null) return;
+    loadingOlder = true;
+    const ticket = serial;
+    const params = new URLSearchParams({ timeframe: frame, before: String(before) });
+    try {
+      const reply = await read(source + 'summary?' + params);
+      if (ticket !== serial || !modal.el.isConnected) return;
+      const value = lpRecord(reply.value);
+      const page = lpRecord(value.candles);
+      if (!value.pool || reply.state === 'stale') throw new Error('History unavailable');
+      const entries = lpRows(page.data).filter(row => (lpNumber(row.time) ?? Infinity) < before);
+      const cursor = lpNumber(page.nextBefore);
+      nextBefore = entries.length && cursor !== null && cursor < before ? cursor : null;
+      history = [...entries, ...history];
+      if (entries.length) drawChart();
+    } catch {
+      if (ticket === serial) element('series-note').textContent = 'Riwayat sebelumnya belum tersedia. Geser lagi untuk mencoba.';
+    } finally { if (ticket === serial) loadingOlder = false; }
   }
   function draw() {
     const heading = modal.el.closest('dialog')?.querySelector<HTMLElement>('[data-slot="dialog-title"]');
@@ -172,21 +271,24 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
     const change = lpNumber(summary.poolChange24hPct);
     element('pool-header').innerHTML = `<div class="between wrap"><strong class="scan-hero-price">${chartPrice(st.price)} <small>${escHtml(quote())}</small></strong>
       <span class="${change === null ? 'muted' : change < 0 ? 'scan-negative' : 'scan-positive'}">${signed(change)} · 24j</span></div>
-      <div class="between wrap muted"><span>${lpNumber(summary.priceUsd) === null ? 'USD N/A' : '≈ $' + chartPrice(summary.priceUsd) + ' · Jupiter'}</span>
+      <div class="between wrap muted"><span>${lpNumber(summary.priceUsd) === null ? 'USD N/A' : '≈ $' + chartPrice(summary.priceUsd) + ' · ' + escHtml(summary.usdSource ?? 'Jupiter')}</span>
       <small>${stateLabel(status)}${st.fresh === false ? ' · Tertunda' : ''} · ${when(st.priceObservedAt)}</small></div>`;
     element('chart-tools').innerHTML = `${scannerFrames.map(key => button('chart-frame', key, frame === key)).join('')}
-      <details class="scan-more"><summary>Lain</summary><button data-older ${candles().nextBefore ? '' : 'disabled'}>Riwayat sebelumnya</button></details>
-      <button data-zoom="-1" aria-label="Perkecil">−</button><button data-zoom="1" aria-label="Perbesar">+</button>`;
+      <button data-chart-trend aria-pressed="${options.trend}" title="Supertrend">ST</button>
+      <button data-chart-options aria-expanded="${!element('chart-settings').hidden}" aria-label="Pengaturan chart">⚙</button>
+      <button data-chart-full aria-pressed="${dialog.classList.contains('scan-fullscreen')}" aria-label="Layar penuh">⛶</button>`;
+    element('chart-settings').innerHTML = `<label><input type="checkbox" data-chart-volume ${options.volume ? 'checked' : ''}> Volume</label>
+      <label><input type="checkbox" data-chart-log ${options.log ? 'checked' : ''}> Log</label>
+      <select data-chart-price aria-label="Satuan harga"><option value="quote">${escHtml(quote())}</option><option value="usd" ${priceView === 'usd' ? 'selected' : ''}>USD</option></select>`;
     const dir = st.direction === 'bullish' ? 'Bullish' : st.direction === 'bearish' ? 'Bearish' : 'N/A';
     element('signal').innerHTML = `<span>Supertrend (${format(indicator().atrLength)}, ${format(indicator().multiplier)})</span>
-      <strong class="${st.direction === 'bearish' ? 'scan-negative' : 'scan-positive'}">${dir} · ${signed(st.distancePct)} ke support</strong>`;
+      <strong class="${st.direction === 'bearish' ? 'scan-negative' : 'scan-positive'}">${dir} · ${signed(st.levelDistancePct ?? st.distancePct)} ${st.direction === 'bearish' ? 'ke resistance' : 'ke support'}</strong>`;
     element('pool-metrics').innerHTML = [
       ['Market cap', format(meta.marketCapUsd, usd)], ['Likuiditas pool', format(meta.activeLiquidityUsd, usd)], ['Holder', format(meta.holderCount)],
     ].map(([label, value]) => `<section class="card"><span class="muted">${label}</span><strong>${value}</strong></section>`).join('');
     element('detail-tabs').innerHTML = ['Aktivitas', 'Holder', 'Supertrend'].map(key => button('detail-tab', key, tab === key)).join('');
     element('pool-actions').innerHTML = `<button data-watch aria-pressed="${watch}">${watch ? '✓ Dipantau' : '☆ Pantau'}</button><button data-create-alert>Buat alert</button>
       ${['dlmm', 'dlmm-pro'].includes(String(meta.product)) ? `<a href="https://app.meteora.ag/${meta.product}/${address}" target="_blank" rel="noopener noreferrer">Buka di Meteora ↗</a>` : ''}`;
-    drawChart();
   }
   function renderTab() {
     let content = '';
@@ -204,6 +306,7 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
         <div class="between muted"><small>${format(row.buyCount)} beli</small><small>${format(row.sellCount)} jual</small></div>
         ${info([['Trader unik', format(row.uniqueTraders)], ['Swap', format(row.swapCount)], ['Volume organik', format(row.organicVolumeUsd, usd)],
           ['Skor organik', scope === 'token' ? format(data.tokenOrganicScore) : 'N/A']])}
+        <small class="muted">${escHtml([sourceLabel(scope === 'pool' ? row.status : data.tokenStatus), sourceLabel(scope === 'pool' ? row.upstreamStatus : data.tokenUpstreamStatus)].filter(Boolean).join(' · '))}</small>
         <small class="muted">${scope === 'pool' ? 'Meteora · Pool · ' + when(row.windowEndAt ?? row.observedAt) : 'Jupiter · Token · ' +
           when(typeof data.tokenUpdatedAt === 'string' ? Date.parse(data.tokenUpdatedAt) / 1000 : null)}</small></div>`;
     } else if (tab === 'Holder') {
@@ -226,10 +329,10 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
     element('tab-content').innerHTML = content;
     element('detail-tabs').querySelectorAll<HTMLButtonElement>('[data-detail-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.detailTab === tab)));
   }
-  async function load(before?: number) {
+  async function load(reset = false) {
     const ticket = ++serial;
     const params = new URLSearchParams({ timeframe: frame });
-    if (before) params.set('before', String(before));
+    loadingOlder = false;
     element('pool-status').textContent = 'Memuat detail…';
     try {
       const reply = await read(source + 'summary?' + params);
@@ -238,11 +341,16 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
       if (value.pool) {
         summary = value;
         meta = lpRecord(value.pool);
-        offset = 0;
-        selected = null;
+        const page = lpRecord(value.candles);
+        const batch = lpRows(page.data);
+        const first = lpNumber(batch[0]?.time);
+        const retained = reset || first === null ? [] : history.filter(row => (lpNumber(row.time) ?? Infinity) < first);
+        history = [...retained, ...batch];
+        if (!retained.length) nextBefore = lpNumber(page.nextBefore);
       }
       status = !value.pool && meta.address ? 'stale' : reply.state;
       draw();
+      drawChart(!reset);
       renderTab();
       element('pool-status').textContent = value.pool ? '' : 'Detail pool tidak tersedia.';
     } catch {
@@ -262,51 +370,33 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
       if (reply.state === 'stale' || !reply.value) element('tab-content').insertAdjacentHTML('beforeend', `<small class="muted">${stateLabel(reply.state)}</small>`);
     } catch { /* Missing fields stay N/A. */ }
   }
-  const zoom = (delta: number) => { count = Math.max(8, Math.min(150, Math.round(count * (delta > 0 ? 0.75 : 1.33)))); pan(0); };
-  function pan(amount: number) {
-    offset = Math.max(0, Math.min(Math.max(0, chart.total - Math.min(8, count)), offset + amount));
-    selected = null;
+  modal.el.onchange = event => {
+    const input = event.target as HTMLInputElement;
+    if (input.matches('[data-chart-volume]')) options.volume = input.checked;
+    else if (input.matches('[data-chart-log]')) options.log = input.checked;
+    else if (input.matches('[data-chart-price]')) priceView = input.value;
+    else return;
     drawChart();
-  }
-  let startX = 0, pinch = 0, moved = 0;
-  const pointers = new Map<number, number>();
-  surface.onpointerdown = event => {
-    if (pointers.size >= 2) return;
-    pointers.set(event.pointerId, event.clientX);
-    surface.setPointerCapture(event.pointerId);
-    if (pointers.size === 1) { startX = event.clientX; moved = 0; pinch = 0; }
-    else pinch = Math.abs([...pointers.values()].reduce((a, b) => a - b));
-  };
-  surface.onpointermove = event => { if (pointers.has(event.pointerId)) pointers.set(event.pointerId, event.clientX); };
-  surface.onpointercancel = event => { pointers.delete(event.pointerId); moved = 1; };
-  surface.onpointerup = event => {
-    if (!pointers.has(event.pointerId)) return;
-    if (pointers.size === 2) {
-      const size = Math.abs([...pointers.values()].reduce((a, b) => a - b));
-      if (Math.abs(size - pinch) > 12) zoom(size > pinch ? 1 : -1);
-      moved = 1;
-    } else if (!moved && Math.abs(event.clientX - startX) > 8) pan(Math.round((event.clientX - startX) / 8));
-    else if (!moved) {
-      const rect = surface.getBoundingClientRect();
-      const fraction = (event.clientX - rect.left) / rect.width;
-      selected = Math.max(0, Math.min(chart.visible.length - 1, Math.floor((fraction * 360 - 8) / 282 * chart.visible.length)));
-      drawChart();
-    }
-    pointers.delete(event.pointerId);
-  };
-  surface.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', '+', '-'].includes(event.key)) return;
-    event.preventDefault();
-    if (event.key === '+' || event.key === '-') zoom(event.key === '+' ? 1 : -1);
-    else pan(event.key === 'ArrowLeft' ? 3 : -3);
   };
   modal.el.onclick = event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button');
     if (!button) return;
     const data = button.dataset;
-    if (data.chartFrame) { frame = data.chartFrame as ScannerFrame; summary = {}; draw(); void load(); }
-    else if (data.zoom) zoom(Number(data.zoom));
-    else if (data.older !== undefined) { const before = lpNumber(candles().nextBefore); if (before !== null) void load(before); }
+    if (data.chartFrame && data.chartFrame !== frame) {
+      frame = data.chartFrame as ScannerFrame;
+      summary = {}; history = []; nextBefore = null;
+      draw(); drawChart(false); void load(true);
+    } else if (data.chartTrend !== undefined) {
+      options.trend = !options.trend;
+      button.setAttribute('aria-pressed', String(options.trend));
+      drawChart();
+    } else if (data.chartOptions !== undefined) {
+      const settings = element('chart-settings');
+      settings.hidden = !settings.hidden;
+      button.setAttribute('aria-expanded', String(!settings.hidden));
+    } else if (data.chartFull !== undefined) {
+      button.setAttribute('aria-pressed', String(dialog.classList.toggle('scan-fullscreen')));
+    }
     else if (data.detailTab) { tab = data.detailTab; void loadTab(); }
     else if (data.activityWindow) { interval = data.activityWindow; renderTab(); }
     else if (data.activityScope) { scope = data.activityScope; renderTab(); }
@@ -326,6 +416,7 @@ export function openPool(address: string, title: string, initial: ScannerFrame) 
     if (modal.el.isConnected) draw();
   }).catch(() => undefined);
   draw();
-  void load();
+  drawChart(false);
+  void load(true);
   void loadTab();
 }

@@ -110,13 +110,14 @@ const client = scannerClient({ ...existing, ...desired });
 if (!client) throw Error('Konfigurasi scanner FinTrack tidak valid.');
 try {
   const [health, results] = await Promise.all([client('/health'), client('/results', new URLSearchParams({ mode: 'dlmm', filter: 'all', limit: '2' }))]);
-  if (!health.healthy || !Array.isArray(results.data) || !results.data.length) throw Error('Data scanner belum siap.');
+  if (!health.healthy || !Object.hasOwn(results, 'nextOffset') || !Array.isArray(results.data) || !results.data.length) throw Error('Data scanner belum siap.');
   const address = results.data[0].pool.address;
   const [detail, candles, trend, feed] = await Promise.all([
     client('/pools/' + address), client('/pools/' + address + '/candles'), client('/pools/' + address + '/supertrend'),
     client('/events', new URLSearchParams({ after: '0', limit: '1' })),
   ]);
   if (detail.pool.address !== address || candles.address !== address || trend.address !== address ||
+      candles.priceUnit !== 'quote_per_base' || !candles.data.every(row => Object.hasOwn(row, 'supertrend')) ||
       candles.baseMint !== trend.baseMint || candles.quoteMint !== trend.quoteMint || !Number.isSafeInteger(feed.nextAfter)) {
     throw Error('Kontrak detail scanner berbeda.');
   }
