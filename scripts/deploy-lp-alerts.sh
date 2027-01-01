@@ -185,10 +185,10 @@ try {
   const start = Date.now();
   for (let n = 0; n < 25; n++) {
     const heartbeat = read('heartbeat');
-    const lastScanner = read('health:ScreeningLP feed');
+    const scanner = read('health:ScreeningLP feed:status');
     const cursor = read('scanner:cursor');
-    if (heartbeat >= start && lastScanner >= start && Number.isSafeInteger(cursor)) {
-      console.log(JSON.stringify({ alertWorker: 'alive', heartbeatAgeMs: Date.now() - heartbeat, scannerAgeMs: Date.now() - lastScanner, cursor }));
+    if (heartbeat >= start && scanner?.outcome === 'ok' && scanner.at >= start && Number.isSafeInteger(cursor)) {
+      console.log(JSON.stringify({ alertWorker: 'alive', heartbeatAgeMs: Date.now() - heartbeat, scannerAgeMs: Date.now() - scanner.at, cursor }));
       break;
     }
     if (n === 24) throw Error('Worker belum mengonfirmasi heartbeat dan cursor scanner.');
