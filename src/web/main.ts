@@ -421,6 +421,10 @@ document.addEventListener('api:retry', () => { ssePending = true; scheduleLiveRe
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  navigator.serviceWorker.addEventListener('message', event => {
+    if (event.data?.type === 'lp-alert-open' && typeof event.data.hash === 'string' &&
+        event.data.hash.startsWith(LP_CENTER + '?')) location.hash = event.data.hash;
+  });
 }
 
 // Deteksi versi baru: bandingkan bundle ter-load vs index.html terbaru

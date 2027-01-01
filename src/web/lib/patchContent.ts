@@ -39,6 +39,7 @@ function patchChildren(current: Node, incoming: Node): void {
     // Icon load/fallback handlers own this subtree; do not clear their loaded state.
     if (el.classList.contains('coin-avatar') && updated.classList.contains('coin-avatar')
       && el.querySelector('.coin-monogram')?.textContent === updated.querySelector('.coin-monogram')?.textContent) continue;
+    if (el.hasAttribute('data-screening-root') && updated.hasAttribute('data-screening-root')) continue;
     if (el.classList.contains('trend-wrap')) {
       if (el.getAttribute('data-trend') !== updated.getAttribute('data-trend')) current.replaceChild(next.cloneNode(true), old);
       continue;

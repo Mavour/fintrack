@@ -1,6 +1,40 @@
 /* FinTrack service worker: app-shell cache + no cache untuk /api sensitif. */
 const SHELL = 'fintrack-shell-v6';
 const SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
+const LP_PATH = '/#/portofolio/lp-center';
+
+function notificationLink(value) {
+  return typeof value === 'string' && value.startsWith(LP_PATH + '?') ? value : LP_PATH + '?alerts=1';
+}
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try { payload = event.data?.json() ?? {}; } catch { /* A visible fallback also satisfies WebKit. */ }
+  if (!payload || typeof payload !== 'object') payload = {};
+  event.waitUntil(self.registration.showNotification(typeof payload.title === 'string' ? payload.title : 'FinTrack', {
+    body: typeof payload.body === 'string' ? payload.body : 'Buka FinTrack untuk melihat notifikasi.',
+    icon: '/icon-192.png',
+    tag: Number.isSafeInteger(payload.id) ? 'fintrack-' + payload.id : undefined,
+    timestamp: Number.isFinite(payload.timestamp) ? payload.timestamp : undefined,
+    data: { href: notificationLink(payload.href) },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const url = new URL(notificationLink(event.notification.data?.href), self.location.origin);
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = clients.find(item => new URL(item.url).origin === url.origin);
+    if (client) {
+      if (client.url !== url.href) {
+        client.postMessage({ type: 'lp-alert-open', hash: url.hash });
+      }
+      return client.focus();
+    }
+    return self.clients.openWindow(url.href);
+  })());
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

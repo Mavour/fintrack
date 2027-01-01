@@ -1,4 +1,5 @@
 import { setAuthed } from './state.js';
+import { lpAlertPath } from '../../shared/lpAlerts.js';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly retryAt = 0) { super(message); }
@@ -60,7 +61,11 @@ async function req(path: string, init?: RequestInit): Promise<unknown> {
   if (res.status === 401 && path !== '/api/auth/login') {
     clearApiSnapshots();
     setAuthed(false);
-    if (!location.hash.startsWith('#/masuk')) location.hash = '#/masuk';
+    if (!location.hash.startsWith('#/masuk')) {
+      const current = location.hash;
+      location.hash = current.startsWith(lpAlertPath.slice(1) + '?')
+        ? '#/masuk?' + new URLSearchParams({ next: current }) : '#/masuk';
+    }
     throw new ApiError('Belum masuk', 401);
   }
   const json: unknown = await res.json().catch(() => ({}));

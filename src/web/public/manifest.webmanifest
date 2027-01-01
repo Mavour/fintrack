@@ -2,6 +2,7 @@
   "name": "FinTrack — Dompet Saya",
   "short_name": "FinTrack",
   "start_url": "/",
+  "id": "/",
   "display": "standalone",
   "background_color": "#f4f6f8",
   "theme_color": "#102c2b",

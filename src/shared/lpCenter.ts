@@ -41,3 +41,32 @@ export function closedWinRate(wins: unknown[], closed: unknown[]): number | null
   const w = lpSum(wins);
   return n !== null && n > 0 && w !== null && w >= 0 && w <= n ? 100 * w / n : null;
 }
+
+export function cashflow(pnl: number | null, deposit: unknown, withdrawal: unknown, fees: unknown, held = 0) {
+  const cost = lpNumber(deposit);
+  const returns = lpSum([withdrawal, fees, held]);
+  const reconciled = cost === null || returns === null ? null : returns - cost;
+  return { reconciled, matches: reconciled === null || pnl === null ? null
+    : Math.abs(reconciled - pnl) <= Math.max(0.000001, Math.abs(pnl) * 0.000001) };
+}
+
+export function positionMetrics(row: LpRecord, pro: boolean, closed: boolean, unit: 'usd' | 'sol') {
+  const deposits = lpRecord(lpRecord(row[pro ? 'all_time_deposits' : 'allTimeDeposits']).total)[unit];
+  const withdrawals = lpRecord(lpRecord(row[pro ? 'all_time_withdrawals' : 'allTimeWithdrawals']).total)[unit];
+  const claimed = lpRecord(lpRecord(row[pro ? 'all_time_fees' : 'allTimeFees']).total)[unit];
+  const live = lpRecord(row[pro ? 'unrealized_pnl' : 'unrealizedPnl']);
+  const rewards = pro ? lpRows(row.all_time_rewards).map(reward => reward[unit === 'usd' ? 'usd' : 'amount_sol']) : [];
+  const fees = ['X', 'Y'].map(side => lpRecord(live[pro ? `unclaimed_fee_token_${side.toLowerCase()}` : `unclaimedFeeToken${side}`]));
+  const unclaimedRewards = ['X', 'Y'].map(side => lpRecord(live[pro ? `unclaimed_reward_token_${side.toLowerCase()}` : `unclaimedRewardToken${side}`]));
+  const valueField = unit === 'usd' ? 'usd' : pro ? 'amount_sol' : 'amountSol';
+  const available = closed ? null : lpSum(fees.map(fee => fee[valueField]));
+  const held = closed ? 0 : lpSum([live[unit === 'usd' ? 'balances' : pro ? 'balances_sol' : 'balancesSol'],
+    available, ...unclaimedRewards.map(reward => reward[valueField])]);
+  const earnings = lpSum([claimed, ...rewards]);
+  const pnl = !closed && !Object.keys(live).length ? null
+    : lpNumber(row[pro ? `pnl_${unit}` : unit === 'usd' ? 'pnlUsd' : 'pnlSol']);
+  const roi = lpNumber(deposits);
+  return { deposits, withdrawals, claimed, available, pnl, roi: pnl !== null && roi !== null && roi > 0 ? pnl / roi * 100 : null,
+    value: live[unit === 'usd' ? 'balances' : pro ? 'balances_sol' : 'balancesSol'],
+    reconciled: held === null ? null : cashflow(pnl, deposits, withdrawals, earnings, held).matches };
+}

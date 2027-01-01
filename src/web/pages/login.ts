@@ -1,11 +1,14 @@
 import { api } from '../lib/api.js';
 import { setAuthed } from '../lib/state.js';
+import { lpAlertPath } from '../../shared/lpAlerts.js';
 
 export async function renderLogin(el: HTMLElement): Promise<void> {
+  const deepLink = new URLSearchParams(location.hash.split('?')[1]).get('next');
+  const next = deepLink?.startsWith(lpAlertPath.slice(1) + '?') ? deepLink : '#/';
   const me = (await api.get('/api/auth/me')) as { authenticated: boolean; needsSetup: boolean };
   setAuthed(me.authenticated);
   if (me.authenticated) {
-    location.hash = '#/';
+    location.hash = next;
     return;
   }
   el.innerHTML = `<div class="login-screen">
@@ -47,7 +50,7 @@ export async function renderLogin(el: HTMLElement): Promise<void> {
     try {
       await api.post(me.needsSetup ? '/api/auth/setup' : '/api/auth/login', { password: pw.value });
       setAuthed(true);
-      location.hash = '#/';
+      location.hash = next;
     } catch (e) {
       btn.disabled = false;
       btn.classList.remove('btn-loading');

@@ -7,6 +7,9 @@ import { escAttr, escHtml } from '../lib/escape.js';
 import { cashflow, chartPnl, distributionShape, lpOverview, positionMetrics, proDistributionShape } from '../lib/lpCenterData.js';
 import { patchContent } from '../lib/patchContent.js';
 import { getTheme, isPrivat, togglePrivat, toggleTheme } from '../lib/state.js';
+import { scannerAddress, scannerFrames } from '../../shared/screening.js';
+import { mountScreening, openPool } from './lpScreening.js';
+import { openAlerts, openAlertSettings } from './lpAlerts.js';
 
 const tabs = [
   ['overview', 'Ringkasan', icons.chart], ['orders', 'Limit Order', icons.receipt],
@@ -33,7 +36,7 @@ const formatMoney = {
 const unavailable: LpRead<unknown> = { state: 'unavailable', at: null, value: null };
 const publicWallets = new Map<string, Wallet>();
 let selectedWallet = '';
-let activeCenter: { root: HTMLElement; refresh: () => void } | undefined;
+let activeCenter: { root: HTMLElement; refresh: () => void; location: () => void } | undefined;
 
 function date(value: unknown): string {
   if (value === null || value === undefined) return notAvailable;
@@ -59,6 +62,7 @@ function appLink(pool: unknown, protocol: Protocol) {
 export function renderLpCenter(host: HTMLElement, background = false): void {
   if (activeCenter?.root.parentElement === host) {
     if (background) activeCenter.refresh();
+    else activeCenter.location();
     return;
   }
   const root = document.createElement('div');
@@ -74,6 +78,12 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
   let calendar = false;
   let month = monthFormat.format(new Date());
   let message = '';
+  let deepPool = '';
+  let deepFrame = '';
+  let deepItem = '';
+  let deepWallet = '';
+  let detailPool = '';
+  let openedHash = '';
   const records = new Map<string, LpRead<unknown>>();
   const pending = new Set<string>();
   const updated = new Map<string, number>();
@@ -128,6 +138,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
       if (!Array.isArray(result?.wallets)) throw new Error('Daftar wallet tidak lengkap');
       registry = result;
       registryFailed = false;
+      if (deepWallet && wallets().some(wallet => wallet.address === deepWallet)) selectedWallet = deepWallet;
       if (!wallets().some(wallet => wallet.address === selectedWallet)) selectedWallet = wallets()[0]?.address ?? '';
       refresh();
     }).catch(() => { registryFailed = true; }).finally(schedulePaint);
@@ -245,6 +256,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         ['Bentuk likuiditas saat ini', closed ? notAvailable : pro ? proDistributionShape(currentRanges, pool.tick_spacing) : distributionShape(chain)],
         ['Dibuka', date(opened)], [closed ? 'Ditutup' : 'Snapshot nilai', date(closed ? ended : snapshotAt)]])}
       ${metrics.reconciled === false ? '<p class="muted">Arus dana dan PnL sumber belum cocok.</p>' : ''}
+      ${!closed && typeof address === 'string' && scannerAddress.test(address) ? `<button data-rule="position:${escAttr(address)}">Atur alert posisi</button>` : ''}
     </article>`;
   }
 
@@ -272,6 +284,8 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         ['Fee maker', money(maker)], [closed ? 'PnL terealisasi' : 'PnL belum terealisasi', money(pnl)], ['Dibuka', date(row.opened_at)],
         ...(closed ? [['Ditutup', date(row.last_closed_at)]] as Array<[string, string]> : [])])}
       ${check?.matches === false ? '<p class="muted">Arus order dan PnL sumber belum cocok.</p>' : ''}
+      ${!closed && typeof row.limit_order_address === 'string' && scannerAddress.test(row.limit_order_address) ?
+        `<button data-rule="order:${escAttr(row.limit_order_address)}">Atur alert order</button>` : ''}
     </details>`;
   }
 
@@ -292,8 +306,13 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
 
   function bookList(book: Book, status: Status, product: Protocol, preview = false): string {
     const list = bookRows(book, status, product);
-    const rows = preview ? list.rows.slice(0, 2) : list.rows;
+    const rows = preview ? list.rows.slice(0, 2) : [...list.rows];
     const closed = status === 'closed';
+    const targeted = !preview && detailPool && (tab === 'orders' ? book === 'orders' && status === orderStatus : book === 'positions' && !closed) &&
+      expanded.has(pageKey(book, status, product, detailPool));
+    if (targeted && !rows.some(group => (book === 'orders' ? lpRecord(group.pool).pool_address : group.poolAddress ?? group.pool_address) === detailPool)) {
+      rows.unshift({ pool_address: detailPool, pool: { pool_address: detailPool } });
+    }
     const seen = new Set<string>();
     const label = product === 'dlmm' ? 'DLMM' : 'DLMM Pro';
     return `<div class="lp-center-list"><small class="muted">${label} · ${frameStatus(list.paths[0])}</small>
@@ -422,7 +441,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
   function paint() {
     const options = wallets();
     const walletOptions = options.map(wallet => `<option value="${escAttr(wallet.address)}" ${wallet.address === selectedWallet ? 'selected' : ''}>${escHtml(wallet.label || shorten(wallet.address))}</option>`).join('');
-    const body = tab === 'screening' ? '<section class="card"><h2>Screening</h2><p class="muted">Panel screening DLMM dan Limit Order akan tersedia pada fase 3.</p></section>'
+    const body = tab === 'screening' ? '<div data-screening-root></div>'
       : tab === 'overview' ? overview()
         : `<section class="lp-center-section"><h2>${tab === 'orders' ? 'Limit Order' : 'Riwayat posisi LP'}</h2>
           <div class="lp-center-controls" aria-label="Protokol">${lpProtocols.map(value => `<button data-protocol="${value}" aria-pressed="${value === protocol}">${value === 'dlmm' ? 'DLMM' : 'DLMM Pro'}</button>`).join('')}</div>
@@ -432,14 +451,13 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
     patchContent(root, `<header class="lp-center-header">
         <a class="btn-ghost lp-icon" href="#/portofolio" aria-label="Kembali ke Portofolio">${icons.chevronLeft}</a>
         <div class="lp-center-brand"><img src="/icon.svg?v=2" alt="FinTrack" width="32" height="32"><h1>LP Center</h1></div>
-        <details class="lp-center-notice" data-panel="lp-notifications"><summary class="btn-ghost lp-icon" aria-label="Notifikasi">${icons.bell}</summary>
-          <div class="card"><strong>Notifikasi</strong><p class="muted">${selectedWallet ? frameStatus(lookup('balances')) : 'Pilih wallet terlebih dahulu.'}</p>
-          <p class="muted">Status sinkronisasi Meteora.</p></div></details>
+        <button class="btn-ghost lp-icon" data-alert-center aria-label="Notifikasi">${icons.bell}</button>
       </header>
       <div class="lp-center-wallet">
         <select id="lp-wallet-${escAttr(options.map(wallet => wallet.address).join('-'))}" data-wallet aria-label="Wallet Solana">${walletOptions || '<option value="">Pilih wallet Solana</option>'}</select>
         <button class="btn-ghost lp-icon" data-refresh aria-label="Segarkan data" ${!selectedWallet ? 'disabled' : ''}>${icons.refresh}</button>
         <button class="btn-ghost lp-icon" data-theme-toggle aria-label="Mode gelap/terang" aria-pressed="${getTheme() === 'dark'}">${getTheme() === 'dark' ? icons.sun : icons.moon}</button>
+        ${selectedWallet ? `<button data-rule="wallet:${escAttr(selectedWallet)}" aria-label="Atur alert wallet">Alert</button>` : ''}
       </div>
       <details class="lp-center-track" data-panel="track-wallet"><summary>Pantau alamat publik</summary>
         <form data-track><label for="lp-wallet-input">Alamat Solana</label><div class="lp-center-wallet">
@@ -453,6 +471,55 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         `<button data-tab="${key}" ${key === tab ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></button>`).join('')}</nav>`);
     const select = root.querySelector<HTMLSelectElement>('[data-wallet]');
     if (select && select.value !== selectedWallet) select.value = selectedWallet;
+    const scan = root.querySelector<HTMLElement>('[data-screening-root]');
+    if (scan && !scan.childElementCount) {
+      mountScreening(scan, deepPool, deepFrame);
+      deepPool = '';
+    } else if (scan && deepPool) {
+      openPool(deepPool, 'Detail pool', scannerFrames.find(value => value === deepFrame) ?? '1h');
+      deepPool = '';
+    }
+    if (deepItem) {
+      const position = document.getElementById('lp-position-' + deepItem);
+      const order = [...root.querySelectorAll<HTMLDetailsElement>('details[data-panel^="order-"]')]
+        .find(el => el.dataset.panel?.startsWith('order-' + deepItem + '-'));
+      if (position || order) {
+        if (order) order.open = true;
+        (position ?? order)?.scrollIntoView({ block: 'center' });
+        deepItem = '';
+      }
+    }
+  }
+
+  function readLocation() {
+    if (openedHash === location.hash) return;
+    openedHash = location.hash;
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    const readAddress = (key: string) => {
+      const value = params.get(key) ?? '';
+      return scannerAddress.test(value) ? value : '';
+    };
+    deepPool = readAddress('pool');
+    deepFrame = params.get('timeframe') ?? '';
+    deepItem = readAddress('item');
+    deepWallet = readAddress('wallet');
+    detailPool = readAddress('walletPool');
+    if (deepPool) tab = 'screening';
+    else if (deepWallet && detailPool) {
+      selectedWallet = deepWallet;
+      const product: Protocol = params.get('product') === 'dlmm-pro' ? 'dlmm-pro' : 'dlmm';
+      protocol = product;
+      tab = params.get('tab') === 'orders' ? 'orders' : 'overview';
+      orderStatus = params.get('status') === 'closed' ? 'closed' : 'open';
+      const book = tab === 'orders' ? 'orders' : 'positions';
+      const status = book === 'orders' ? orderStatus : 'open';
+      const key = pageKey(book, status, product, detailPool);
+      expanded.add(key);
+      poolDetails.set(key, { book, status, protocol: product, pool: detailPool });
+      refresh();
+    }
+    if (params.get('alerts')) openAlerts(readLocation);
+    schedulePaint();
   }
 
   root.addEventListener('change', event => {
@@ -504,7 +571,9 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
     const button = (event.target as Element).closest<HTMLButtonElement>('button');
     if (!button) return;
     const choice = button.dataset;
-    if (choice.tab && choice.tab !== tab) {
+    if (choice.alertCenter !== undefined) openAlerts(readLocation);
+    else if (choice.rule) openAlertSettings(choice.rule);
+    else if (choice.tab && choice.tab !== tab) {
       tab = choice.tab as Tab;
       if (tab === 'orders') orderStatus = 'open';
       refresh();
@@ -531,7 +600,8 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
     if (!root.isConnected) window.clearInterval(timer);
     else if (!document.hidden) refresh();
   }, 60_000);
-  activeCenter = { root, refresh };
+  activeCenter = { root, refresh, location: readLocation };
+  readLocation();
   paint();
   loadRegistry();
 }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { restorePortfolioSeed } from './portfolioSeed.js';
 import { normalizeTransactionTimestamp } from '../../shared/time.js';
 import { logger } from '../logger.js';
+import { runBackup } from '../jobs/backup.js';
 
 let db: Database.Database | null = null;
 
@@ -21,6 +22,11 @@ export function getDatabase(dbPath?: string): Database.Database {
   db.pragma('journal_size_limit = 67108864');
   db.pragma('wal_autocheckpoint = 1000');
   db.pragma('cache_size = -64000');
+  if (resolved !== ':memory:' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wallets'").get()
+      && !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lp_alert_state'").get()) {
+    const dir = fs.mkdtempSync(path.join(path.dirname(path.resolve(resolved)), 'before-lp-alerts-'));
+    runBackup(db, dir, 1);
+  }
   runMigrations(db);
   restorePortfolioSeed(db);
   return db;

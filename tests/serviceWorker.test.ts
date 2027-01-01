@@ -11,9 +11,15 @@ function worker() {
     delete: vi.fn().mockResolvedValue(true),
     open: vi.fn().mockResolvedValue({ put: vi.fn().mockResolvedValue(undefined) }),
   };
-  const clients = { claim: vi.fn().mockResolvedValue(undefined) };
+  const clients = {
+    claim: vi.fn().mockResolvedValue(undefined),
+    matchAll: vi.fn().mockResolvedValue([]),
+    openWindow: vi.fn().mockResolvedValue(undefined),
+  };
+  const showNotification = vi.fn().mockResolvedValue(undefined);
   vm.runInNewContext(fs.readFileSync('src/web/public/sw.js', 'utf8'), {
-    self: { addEventListener: (name: string, handler: (event: any) => void) => { handlers[name] = handler; }, clients },
+    self: { addEventListener: (name: string, handler: (event: any) => void) => { handlers[name] = handler; },
+      clients, registration: { showNotification }, location: { origin: 'https://fintrack.test' } },
     location: { origin: 'https://fintrack.test' }, caches, fetch, URL, Response, AbortSignal,
   });
   const request = (path: string, mode: string) => {
@@ -21,7 +27,7 @@ function worker() {
     handlers.fetch({ request: { method: 'GET', url: `https://fintrack.test${path}`, mode }, respondWith: (value: Promise<Response>) => { response = value; }, waitUntil: vi.fn() });
     return response;
   };
-  return { handlers, caches, fetch, request };
+  return { handlers, caches, clients, fetch, request, showNotification };
 }
 
 describe('service worker update cache', () => {
@@ -54,4 +60,22 @@ describe('service worker update cache', () => {
     await done;
     expect(w.caches.delete.mock.calls).toEqual([['fintrack-shell-v4'], ['fintrack-shell-v5']]);
   });
+});
+
+it('shows the push and opens only a FinTrack deep link on click', async () => {
+  const w = worker();
+  const href = '/#/portofolio/lp-center?pool=example';
+  let done!: Promise<unknown>;
+  const waitUntil = (value: Promise<unknown>) => { done = value; };
+  w.handlers.push({ data: { json: () => ({ id: 12, title: 'FinTrack', body: 'Tes push', href }) }, waitUntil });
+  await done;
+  expect(w.showNotification).toHaveBeenCalledWith('FinTrack', expect.objectContaining({ data: { href }, tag: 'fintrack-12' }));
+  const close = vi.fn();
+  w.handlers.notificationclick({ notification: { close, data: { href } }, waitUntil });
+  await done;
+  expect(close).toHaveBeenCalled();
+  expect(w.clients.openWindow).toHaveBeenLastCalledWith('https://fintrack.test' + href);
+  w.handlers.notificationclick({ notification: { close, data: { href: 'https://example.com' } }, waitUntil });
+  await done;
+  expect(w.clients.openWindow).toHaveBeenLastCalledWith('https://fintrack.test/#/portofolio/lp-center?alerts=1');
 });

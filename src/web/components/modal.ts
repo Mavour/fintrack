@@ -8,14 +8,16 @@ import { toWitaInput, fromWitaInput } from '../../shared/time.js';
 
 export { escAttr };
 
-export function openModal(title: string, bodyHtml: string): { close: () => void; el: HTMLElement } {
+export function openModal(title: string, bodyHtml: string, options?: { sheet?: boolean; refresh?: () => void }): { close: () => void; el: HTMLElement } {
   const root = document.getElementById('modal-root')!;
   const back = document.createElement('dialog');
   back.className = 'modal-back';
+  if (options?.sheet) back.classList.add('lp-sheet');
   back.dataset.slot = 'dialog-overlay';
   back.setAttribute('aria-label', title);
   back.innerHTML = `<div class="modal" data-slot="dialog-content">
-    <div class="between modal-header" data-slot="dialog-header"><h2 data-slot="dialog-title">${escHtml(title)}</h2><button type="button" class="btn-ghost icon-btn" data-x aria-label="Tutup">${icons.close}</button></div>
+    ${options?.sheet ? '<div class="lp-sheet-handle" aria-hidden="true"></div>' : ''}
+    <div class="between modal-header" data-slot="dialog-header"><h2 data-slot="dialog-title">${escHtml(title)}</h2><div class="lp-sheet-actions">${options?.refresh ? `<button type="button" class="btn-ghost icon-btn" data-sheet-refresh aria-label="Segarkan detail">${icons.refresh}</button>` : ''}<button type="button" class="btn-ghost icon-btn" data-x aria-label="Tutup">${icons.close}</button></div></div>
     <div class="modal-scroll"><div data-body>${bodyHtml}</div></div></div>`;
   const previouslyFocused = document.activeElement as HTMLElement | null;
   root.appendChild(back);
@@ -83,6 +85,14 @@ export function openModal(title: string, bodyHtml: string): { close: () => void;
   back.addEventListener('click', (e) => {
     if (e.target === back || (e.target as HTMLElement).closest('[data-x]')) dismiss();
   });
+  back.querySelector('[data-sheet-refresh]')?.addEventListener('click', () => options?.refresh?.());
+  if (options?.sheet) {
+    const handle = back.querySelector<HTMLElement>('.lp-sheet-handle')!;
+    let start = 0;
+    handle.onpointerdown = event => { start = event.clientY; handle.setPointerCapture(event.pointerId); };
+    handle.onpointerup = event => { if (event.clientY - start > 45) dismiss(); };
+    back.querySelector<HTMLElement>('[data-x]')?.focus({ preventScroll: true });
+  }
   if (!mobile.matches) {
     const first = body.querySelector<HTMLElement>('input:not([type="hidden"], [hidden], [disabled]), select:not([disabled]), button.btn-primary');
     first?.focus({ preventScroll: true });

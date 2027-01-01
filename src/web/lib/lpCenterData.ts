@@ -43,13 +43,7 @@ export function chartPnl(point: LpRecord, unit: string, cumulative = false) {
   return lpSum(chartKeys.filter(key => point[key] != null).map(key => lpRecord(point[key])[field]));
 }
 
-export function cashflow(pnl: number | null, deposit: unknown, withdrawal: unknown, fees: unknown, held = 0) {
-  const cost = lpNumber(deposit);
-  const returns = lpSum([withdrawal, fees, held]);
-  const reconciled = cost === null || returns === null ? null : returns - cost;
-  return { reconciled, matches: reconciled === null || pnl === null ? null
-    : Math.abs(reconciled - pnl) <= Math.max(0.000001, Math.abs(pnl) * 0.000001) };
-}
+export { cashflow, positionMetrics } from '../../shared/lpCenter.js';
 
 export function distributionShape(position: DlmmPosition | undefined): string {
   const distribution = position?.distribution;
@@ -58,7 +52,6 @@ export function distributionShape(position: DlmmPosition | undefined): string {
   if (!values.every((value): value is number => value !== null && value >= 0) || values.length < 3) return 'Tidak diketahui';
   return liquidityShape(values);
 }
-
 function liquidityShape(values: number[]): string {
   const peak = Math.max(...values);
   if (peak === 0) return 'Tidak diketahui';
@@ -98,25 +91,4 @@ export function proDistributionShape(ranges: LpRecord[], spacing: unknown): stri
   let active = 0;
   const values = Array.from({ length: count }, (_, i) => active += changes.get(ticks[0] + i * step) ?? 0);
   return liquidityShape(values);
-}
-
-export function positionMetrics(row: LpRecord, pro: boolean, closed: boolean, unit: 'usd' | 'sol') {
-  const deposits = lpRecord(lpRecord(row[pro ? 'all_time_deposits' : 'allTimeDeposits']).total)[unit];
-  const withdrawals = lpRecord(lpRecord(row[pro ? 'all_time_withdrawals' : 'allTimeWithdrawals']).total)[unit];
-  const claimed = lpRecord(lpRecord(row[pro ? 'all_time_fees' : 'allTimeFees']).total)[unit];
-  const live = lpRecord(row[pro ? 'unrealized_pnl' : 'unrealizedPnl']);
-  const rewards = pro ? lpRows(row.all_time_rewards).map(reward => reward[unit === 'usd' ? 'usd' : 'amount_sol']) : [];
-  const fees = ['X', 'Y'].map(side => lpRecord(live[pro ? `unclaimed_fee_token_${side.toLowerCase()}` : `unclaimedFeeToken${side}`]));
-  const unclaimedRewards = ['X', 'Y'].map(side => lpRecord(live[pro ? `unclaimed_reward_token_${side.toLowerCase()}` : `unclaimedRewardToken${side}`]));
-  const valueField = unit === 'usd' ? 'usd' : pro ? 'amount_sol' : 'amountSol';
-  const available = closed ? null : lpSum(fees.map(fee => fee[valueField]));
-  const held = closed ? 0 : lpSum([live[unit === 'usd' ? 'balances' : pro ? 'balances_sol' : 'balancesSol'],
-    available, ...unclaimedRewards.map(reward => reward[valueField])]);
-  const earnings = lpSum([claimed, ...rewards]);
-  const pnl = !closed && !Object.keys(live).length ? null
-    : lpNumber(row[pro ? `pnl_${unit}` : unit === 'usd' ? 'pnlUsd' : 'pnlSol']);
-  const roi = lpNumber(deposits);
-  return { deposits, withdrawals, claimed, available, pnl, roi: pnl !== null && roi !== null && roi > 0 ? pnl / roi * 100 : null,
-    value: live[unit === 'usd' ? 'balances' : pro ? 'balances_sol' : 'balancesSol'],
-    reconciled: held === null ? null : cashflow(pnl, deposits, withdrawals, earnings, held).matches };
 }

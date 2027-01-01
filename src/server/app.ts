@@ -17,6 +17,8 @@ import { registerFinanceRoutes } from './routes/finance.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerWalletRoutes } from './routes/wallets.js';
 import { registerLpCenterRoutes } from './routes/lpCenter.js';
+import { registerLpAlertRoutes } from './routes/lpAlerts.js';
+import { registerScreeningRoutes } from './routes/screening.js';
 import { registerAuthRoutes, ensurePassword, isSessionValid, getPasswordHash } from './routes/auth.js';
 import { registerEventRoutes } from './routes/events.js';
 import { startScheduler } from './jobs/scheduler.js';
@@ -98,6 +100,8 @@ export async function buildApp() {
   registerDashboardRoutes(app, db);
   registerWalletRoutes(app, db);
   registerLpCenterRoutes(app, db);
+  registerLpAlertRoutes(app, db);
+  registerScreeningRoutes(app, db);
   registerEventRoutes(app);
   // Serve built frontend if present.
   const publicDir = path.resolve('dist/public');

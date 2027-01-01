@@ -270,3 +270,43 @@ CREATE TABLE IF NOT EXISTS transaction_fee_routes (
   destination_bank TEXT NOT NULL DEFAULT '',
   method TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS lp_alert_rules (
+  scope TEXT PRIMARY KEY,
+  settings TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lp_alert_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lp_push_devices (
+  id TEXT PRIMARY KEY,
+  endpoint TEXT NOT NULL UNIQUE,
+  keys TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lp_alert_events (
+  id INTEGER PRIMARY KEY,
+  event_key TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  href TEXT NOT NULL,
+  occurred INTEGER NOT NULL,
+  observed INTEGER NOT NULL,
+  queued INTEGER NOT NULL,
+  read_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS lp_push_outbox (
+  event_id INTEGER NOT NULL REFERENCES lp_alert_events(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL REFERENCES lp_push_devices(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  scheduled INTEGER NOT NULL,
+  submitted INTEGER,
+  finished INTEGER,
+  http_status INTEGER,
+  private INTEGER NOT NULL,
+  PRIMARY KEY (event_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS lp_push_due ON lp_push_outbox(status, scheduled);
