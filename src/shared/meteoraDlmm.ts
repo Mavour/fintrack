@@ -7,6 +7,7 @@ export interface DlmmPosition {
   in_range: boolean;
   token_x_mint: string;
   token_y_mint: string;
+  price_basis?: { bin_step: number; decimals_x: number; decimals_y: number };
   fee_x: string;
   fee_y: string;
 }

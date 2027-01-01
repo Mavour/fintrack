@@ -1042,6 +1042,35 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
 .dlmm-stats dd { margin: 3px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .dlmm-fees dd { display: flex; flex-wrap: wrap; gap: 3px 12px; }
 .dlmm-fees dd > span { min-width: 0; }
+.dlmm-range { margin-top: 12px; border-top: 1px solid var(--border); }
+.dlmm-range summary { padding: 8px 0 2px; cursor: pointer; font-weight: 650; }
+.dlmm-range-empty { margin: 10px 0 0; }
+.dlmm-range-reverse { vertical-align: middle; accent-color: var(--primary); }
+.dlmm-range label { font-size: 12px; color: var(--muted); cursor: pointer; }
+.dlmm-range-view.inverse, .dlmm-range-reverse:checked ~ .dlmm-range-view.direct { display: none; }
+.dlmm-range-reverse:checked ~ .dlmm-range-view.inverse { display: block; }
+.dlmm-range-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
+.dlmm-range-track { position: relative; height: 4px; margin: 12px 5px; border-radius: 4px; background: var(--control-border); }
+.dlmm-range-fill { position: absolute; inset: 0 calc(100% - var(--upper)) 0 var(--lower); background: var(--blue); }
+.dlmm-range-fill::before, .dlmm-range-fill::after {
+  content: ''; position: absolute; top: 50%; width: 9px; height: 9px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: var(--blue);
+}
+.dlmm-range-fill::before { left: 0; }
+.dlmm-range-fill::after { left: 100%; }
+.dlmm-range-marker {
+  position: absolute; left: var(--active); top: 50%; width: 3px; height: 17px;
+  transform: translate(-50%, -50%); border-radius: 2px; background: #f5c348;
+  box-shadow: 0 0 0 1px #624708;
+}
+.dlmm-range-prices {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  margin: 0; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.dlmm-range-prices > :nth-child(2) { text-align: center; }
+.dlmm-range-prices > :last-child { text-align: right; }
+.dlmm-range-prices dt { color: var(--muted); font-size: 12px; }
+.dlmm-range-prices dd { margin: 0; font-weight: 650; }
 @media (max-width: 899px) {
   .dlmm-wallet-meta time { flex-basis: 100%; font-size: 12px; }
   .dlmm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

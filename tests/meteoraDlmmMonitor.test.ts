@@ -39,7 +39,7 @@ it('tracks individual positions, fees and snapshot recovery without changing agg
   });
   const read = vi.spyOn(sdk, 'getAllLbPairPositionsByUser').mockResolvedValue(new Map([[pool.toBase58(), {
     publicKey: pool,
-    lbPair: { activeId: 0 },
+    lbPair: { activeId: 0, binStep: 25 },
     tokenX: { mint: { address: pubkey(3), decimals: 3 } },
     tokenY: { mint: { address: pubkey(4), decimals: 6 } },
     lbPairPositionsData: [range(5, -5, 0), range(6, 0, 8), range(7, 1, 8)],
@@ -57,6 +57,7 @@ it('tracks individual positions, fees and snapshot recovery without changing agg
     expect(read).toHaveBeenCalledTimes(1);
     expect(snapshots()[0]).toMatchObject({ state: 'ready', positions: [5, 6, 7].map((address) => ({
       position_address: pubkey(address).toBase58(), pair: 'X/Y', active_bin: 0,
+      price_basis: { bin_step: 25, decimals_x: 3, decimals_y: 6 },
       in_range: address !== 7, fee_x: '1.25', fee_y: '0',
     })) });
     expect(lpSummary(db)).toEqual(total);

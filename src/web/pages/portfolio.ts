@@ -15,6 +15,7 @@ import { invalidateTxCache } from './transactions.js';
 import { isDesktop, isPrivat, togglePrivat } from '../lib/state.js';
 import { chainBadge, chainLabel, walletChip, walletUrl } from '../lib/chains.js';
 import type { DlmmWalletSnapshot } from '../../shared/meteoraDlmm.js';
+import { dlmmPriceRange } from '../lib/dlmmPriceRange.js';
 
 let filter = 'Semua';
 let portfolioRenderId = 0;
@@ -184,7 +185,6 @@ function usdNote(v: number | null, isCrypto: boolean): string {
 export async function renderPortfolio(el: HTMLElement, background = false): Promise<void> {
   const routeHash = location.hash;
   const renderId = ++portfolioRenderId;
-  const openPanels = new Set([...el.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')].map((d) => d.dataset.panel));
   // Tanpa kedip: skeleton hanya saat pertama (konten lama dipertahankan saat refresh SSE).
   if (!el.innerHTML.trim()) el.innerHTML = `<div class="card"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   const data = (await api.get(`/api/portfolio`)) as PortfolioFrame & {
@@ -238,7 +238,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
         <div class="between muted"><span>Limit order &amp; DeFi</span><span data-live-defi-total>${total(defiTotalIdr)}</span></div>
         ${lpFees > 0 ? `<div class="muted" style="font-size:11px">Fees LP ${show(lpFees)} sudah termasuk, tidak ditambahkan lagi.</div>` : ''}
       </div>
-      <details class="risk-disclosure" data-panel="risk" data-valuation-complete ${openPanels.has('risk') ? 'open' : ''}><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
+      <details class="risk-disclosure" data-panel="risk" data-valuation-complete><summary>Alokasi profil risiko <span aria-hidden="true">⌄</span></summary><div class="risk-body">
         ${isPrivat() ? '' : `<div class="alloc-bar" style="background:var(--border)">${riskRows.map(([, , v, c]) => `<span style="width:${((v / tv) * 100).toFixed(1)}%;background:${c}"></span>`).join('')}</div>`}
         ${riskRows.map(([risk, label, v, c]) => `<div class="row muted" style="justify-content:space-between;font-size:12.5px"><span><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${c};margin-right:6px"></span>${risk} (${label})</span><strong>${isPrivat() ? '•••' : formatIdr(v)}</strong></div>`).join('')}
       </div></details>
@@ -359,10 +359,11 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
   ];
   if (renderId !== portfolioRenderId || location.hash !== routeHash) return;
   if (background && (isScrollActive() || location.hash !== routeHash || document.querySelector('.modal-back'))) return;
+  const openPanels = new Set([...el.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')].map((d) => d.dataset.panel));
   renderContent(el, `<div class="portfolio-workspace"${coverageNotice ? ' data-partial-valuation' : ''}>
     <div class="portfolio-actions"><h1>Portofolio</h1><div class="row">${buttons}</div></div>
     ${summaryCard}
-    <div class="portfolio-tools"><details class="card portfolio-insights" data-panel="insights" ${openPanels.has('insights') ? 'open' : ''}>
+    <div class="portfolio-tools"><details class="card portfolio-insights" data-panel="insights">
       <summary><span><strong>Analisis portofolio</strong><span class="muted">Komposisi dan tren investasi</span></span><span class="detail-toggle" aria-hidden="true">⌄</span></summary>
       <div class="insights-grid">${compDonut}${trendCard}${analysis}</div>
     </details>
@@ -1121,6 +1122,41 @@ function lpRangeChip(inRange: boolean | number | null): string {
   return `<span class="range-chip ${inRange ? 'in' : 'out'}">${inRange ? 'Dalam rentang' : 'Di luar rentang'}</span>`;
 }
 
+const dlmmPercent = new Intl.NumberFormat('id-ID', {
+  style: 'percent', signDisplay: 'exceptZero', maximumFractionDigits: 2,
+});
+const dlmmPrice = new Intl.NumberFormat('id-ID', { maximumSignificantDigits: 7 });
+const dlmmSmallPrice = new Intl.NumberFormat('id-ID', { notation: 'scientific', maximumSignificantDigits: 5 });
+
+function renderDlmmPriceRange(
+  position: DlmmWalletSnapshot['positions'][number], tokens: [string, string],
+): string {
+  const range = dlmmPriceRange(position);
+  const inverse = dlmmPriceRange(position, true);
+  if (!range || !inverse) return '<p class="dlmm-range-empty muted">Price Range · N/A · Menunggu data harga</p>';
+
+  const view = (data: NonNullable<typeof range>, base: string, quote: string, side: string): string => {
+    const { lower, upper, active, direction, lowerPct, upperPct } = data;
+    const status = direction === 'inside' ? '' : `<span class="range-chip out">Keluar Rentang ${direction === 'below' ? '← Bawah' : 'Atas →'}</span>`;
+    return `<div class="dlmm-range-view ${side}">
+      <div class="dlmm-range-meta"><span class="muted">${escHtml(quote)} per ${escHtml(base)}</span>${status}</div>
+      <div class="dlmm-range-track" aria-hidden="true" style="--lower:${lower}%;--upper:${upper}%;--active:${active}%">
+        <span class="dlmm-range-fill"></span><span class="dlmm-range-marker"></span>
+      </div>
+      <dl class="dlmm-range-prices">${data.prices.map((price, i) => `<div>
+        <dt>${['Minimum', 'Harga aktif', 'Maksimum'][i]}</dt>
+        <dd>${(price < 0.000001 || price >= 1e9 ? dlmmSmallPrice : dlmmPrice).format(price)}</dd>
+        ${i === 1 ? '' : `<dd class="muted">${dlmmPercent.format((i === 0 ? lowerPct : upperPct) / 100)}</dd>`}
+      </div>`).join('')}</dl>
+    </div>`;
+  };
+  const id = `dlmm-quote-${escAttr(position.position_address)}`;
+  return `<details class="dlmm-range" data-panel="${id}"><summary>Price Range</summary>
+    <input id="${id}" class="dlmm-range-reverse" type="checkbox"><label for="${id}">Balik pasangan</label>
+    ${view(range, tokens[0], tokens[1], 'direct')}${view(inverse, tokens[1], tokens[0], 'inverse')}
+  </details>`;
+}
+
 function renderDlmmMonitor(snapshots: DlmmWalletSnapshot[], walletChipFor: (id: number) => string): string {
   if (!snapshots.length) return '';
   const labels = { pending: 'Menunggu sinkronisasi', unavailable: 'Data belum tersedia', ready: 'Tersinkron', stale: 'Data tertunda' };
@@ -1141,8 +1177,9 @@ function renderDlmmMonitor(snapshots: DlmmWalletSnapshot[], walletChipFor: (id: 
           <a class="text-link" href="https://solscan.io/account/${encodeURIComponent(position.position_address)}" target="_blank" rel="noopener noreferrer" title="${escAttr(position.position_address)}">Posisi ${escHtml(position.position_address.slice(0, 8))}…${escHtml(position.position_address.slice(-6))} ↗</a>
           <dl class="dlmm-stats"><div><dt class="eyebrow">Rentang bin</dt><dd>${position.lower_bin} hingga ${position.upper_bin}</dd></div>
           <div><dt class="eyebrow">Bin aktif</dt><dd>${position.active_bin}</dd></div>
-          <div class="dlmm-fees"><dt class="eyebrow">Fees belum diklaim</dt><dd>${fees}</dd></div></dl></article>`;
-      }).join('') : snapshot.state === 'ready' ? '<p class="muted">Tidak ada posisi DLMM terbuka.</p>' : ''}
+          <div class="dlmm-fees"><dt class="eyebrow">Fees belum diklaim</dt><dd>${fees}</dd></div></dl>
+          ${renderDlmmPriceRange(position, [tokens[0] || x, tokens[1] || y])}</article>`;
+      }).join('') : snapshot.state === 'ready' ? '<p class="muted">Tidak ada posisi DLMM terbuka.</p>' : '<p class="muted">Price Range · N/A</p>'}
     </div>`).join('')}
   </section>`;
 }

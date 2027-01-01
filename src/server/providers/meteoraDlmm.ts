@@ -33,6 +33,11 @@ export async function fetchDlmmPositionDetails(walletAddress: string): Promise<D
         in_range: data.lowerBinId <= activeBin && activeBin <= data.upperBinId,
         token_x_mint: pool.tokenX.mint.address.toBase58(),
         token_y_mint: pool.tokenY.mint.address.toBase58(),
+        price_basis: {
+          bin_step: pool.lbPair.binStep,
+          decimals_x: pool.tokenX.mint.decimals,
+          decimals_y: pool.tokenY.mint.decimals,
+        },
         fee_x: new Decimal(data.feeX.toString()).div(new Decimal(10).pow(pool.tokenX.mint.decimals)).toFixed(),
         fee_y: new Decimal(data.feeY.toString()).div(new Decimal(10).pow(pool.tokenY.mint.decimals)).toFixed(),
       });

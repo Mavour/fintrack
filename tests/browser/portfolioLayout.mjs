@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium, devices, webkit } from 'playwright-core';
 import { buildApp } from '../../dist/server/app.js';
 import { closeDatabase } from '../../dist/server/db/database.js';
+import { emitSyncDone } from '../../dist/server/services/sse.js';
 
 Object.assign(process.env, {
   NODE_ENV: 'production', APP_PASSWORD: 'layout-fixture-password',
@@ -23,10 +24,26 @@ try {
     INSERT INTO lp_positions (wallet_id, pool_address, chain_id, protocol, pair, position_value_usd, unclaimed_fees_usd, pool_tvl_usd)
       VALUES (1, 'pool-1', 'solana', 'Meteora DLMM', 'SOL/USDC', 1234, 37, 987654321012.34),
         (1, 'pool-2', 'solana', 'Meteora DLMM', 'JUP/USDC', 432, 8, 54321098765.43);`);
+  const position = {
+    pool_address: 'pool-1', position_address: 'range-in', lower_bin: -208, upper_bin: -140, active_bin: -185,
+    in_range: true, token_x_mint: 'FixtureSol', token_y_mint: 'FixtureUsdc', fee_x: '0.125', fee_y: '2.5',
+    price_basis: { bin_step: 100, decimals_x: 9, decimals_y: 6 },
+  };
+  const positions = [
+    position,
+    { ...position, pool_address: 'pool-2', position_address: 'range-out', active_bin: -125, in_range: false,
+      token_x_mint: 'FixtureJup', fee_x: '1.5', price_basis: { ...position.price_basis, decimals_x: 6 } },
+    { ...position, pool_address: 'pool-2', position_address: 'range-empty', price_basis: undefined },
+  ];
+  const saveSnapshot = db.prepare(`INSERT INTO meteora_dlmm_snapshots
+    (wallet_id, wallet_address, attempted_at, synced_at, positions_json) VALUES (1, 'fixture', ?, ?, ?)
+    ON CONFLICT(wallet_id) DO UPDATE SET synced_at=excluded.synced_at, positions_json=excluded.positions_json`);
+  const writeSnapshot = (rows) => { const now = Date.now(); saveSnapshot.run(now, now, JSON.stringify(rows)); };
   const baseURL = await app.listen({ port: 0, host: '127.0.0.1' });
   browser = ios ? await webkit.launch() : await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
 
   for (const width of [320, 375, 390, 430, 1440]) {
+    writeSnapshot(positions);
     const mobile = width < 900;
     const context = await browser.newContext({
       ...(ios && mobile ? devices['iPhone 13'] : {}),
@@ -97,9 +114,46 @@ try {
         assert.equal(await panel.locator('td:last-child').first().evaluate((el) => el.scrollWidth <= el.clientWidth), true);
       }
 
+      const inRange = panel.locator('#dlmm-1-range-in');
+      const outOfRange = panel.locator('#dlmm-1-range-out');
+      const disclosure = inRange.locator('.dlmm-range');
+      for (const card of [inRange, outOfRange]) {
+        const details = card.locator('.dlmm-range');
+        if (await details.getAttribute('open') === null) await details.locator('summary').click();
+      }
+      assert.equal(await inRange.locator('.direct .dlmm-range-prices').getByText('Harga aktif').isVisible(), true);
+      assert.match(await inRange.locator('.direct .dlmm-range-prices').innerText(), /-20,46%[\s\S]*\+56,48%/);
+      assert.equal(await panel.getByText('Price Range · N/A · Menunggu data harga').isVisible(), true);
+      const direct = outOfRange.locator('.direct');
+      assert.ok((await direct.locator('.dlmm-range-marker').boundingBox()).x >
+        (await direct.locator('.dlmm-range-fill').boundingBox()).x + (await direct.locator('.dlmm-range-fill').boundingBox()).width);
+      assert.match(await direct.innerText(), /Keluar Rentang Atas →/);
+      const reverse = outOfRange.getByRole('checkbox', { name: 'Balik pasangan' });
+      await reverse.check();
+      const inverse = outOfRange.locator('.inverse');
+      assert.match(await inverse.innerText(), /JUP per USDC[\s\S]*Keluar Rentang ← Bawah/);
+      assert.ok((await inverse.locator('.dlmm-range-marker').boundingBox()).x < (await inverse.locator('.dlmm-range-fill').boundingBox()).x);
+      await reverse.uncheck();
+      assert.deepEqual(await panel.locator('.dlmm-position').evaluateAll(cards => cards
+        .flatMap(card => [card, ...card.querySelectorAll('.dlmm-range-prices > div')])
+        .filter(el => el.scrollWidth > el.clientWidth)
+        .map(el => el.className)), [], `DLMM overflow at ${width}px (${theme})`);
+
       if (screenshotPath) {
+        await panel.locator('.dlmm-monitor').screenshot({
+          path: `${screenshotPath}-price-range.png`, scale: 'css',
+          style: '#topbar, #bottomnav, .position-tabs, .skip-link { visibility: hidden !important; }',
+        });
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: `${screenshotPath}.png`, fullPage: !mobile, scale: 'css' });
+      }
+      if (!mobile && theme === 'dark') {
+        const before = await inRange.locator('.direct .dlmm-range-track').getAttribute('style');
+        writeSnapshot([{ ...position, active_bin: -220, in_range: false }, ...positions.slice(1)]);
+        emitSyncDone(['lp']);
+        await inRange.locator('.direct').getByText('Keluar Rentang ← Bawah').waitFor();
+        assert.notEqual(await inRange.locator('.direct .dlmm-range-track').getAttribute('style'), before);
+        assert.notEqual(await disclosure.getAttribute('open'), null);
       }
     }
     await context.close();
