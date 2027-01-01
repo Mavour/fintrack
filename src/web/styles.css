@@ -890,8 +890,6 @@ body.login-full {
 .donut-chart > svg { flex: 0 0 auto; max-width: 100%; height: auto; }
 .donut-legend { min-width: min(100%, 140px); overflow-wrap: anywhere; }
 .acc-item > .row:last-child { flex-wrap: wrap; }
-.portfolio-summary { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 20%, var(--border)); }
-.portfolio-summary .big-num { color: var(--primary-dark); }
 .crypto-breakdown { display: grid; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .crypto-breakdown .between { align-items: baseline; flex-wrap: wrap; }
 .crypto-breakdown .between > :last-child { margin-left: auto; }
@@ -969,10 +967,8 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
   .lp-nums > div { padding: 12px; border-radius: 10px; overflow-wrap: anywhere; }
   .lp-nums > div:nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
   .lp-nums > div:nth-child(2) strong { font-size: 20px; }
-  .lp-nums > div:not(:nth-child(2)) { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
-  .lp-nums > div:not(:nth-child(2)) .eyebrow { grid-row: 1 / 3; }
-  .lp-nums > div:not(:nth-child(2)) strong { grid-column: 2; text-align: right; white-space: nowrap; }
-  .lp-nums > div:not(:nth-child(2)) .muted { grid-column: 2; text-align: right; }
+  .lp-nums > div { grid-column: 1 / -1; }
+  .lp-nums > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; column-gap: 8px; }
   .lp-nums strong { font-size: 14px; }
   .acc-item { padding: 14px; overflow-wrap: anywhere; }
   .acc-item > .row:last-child { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1005,8 +1001,15 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
   --lp-chip-out: #9f2445;
   --lp-chip-warn: #854d0e;
   --lp-chip-warn-bg: var(--amber-soft);
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4);
 }
+.lp-positions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
+#panel-lp .card { padding: var(--space-4); }
+.lp-positions > .card { margin: 0; }
+.lp-section .section-header { flex-wrap: wrap; gap: 4px 12px; }
+.lp-value { min-width: 0; text-align: end; overflow-wrap: anywhere; }
+.lp-section .tbl-wrap { margin: 0; padding: 0; }
+.lp-section table.data.fixed td { white-space: normal; }
 [data-theme="dark"] #panel-lp {
   --lp-chip-neutral: #b5c7ca;
   --lp-chip-out: #fda4af;
@@ -1029,10 +1032,10 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
 .lp-pool-label, .lp-position-meta { overflow-wrap: anywhere; }
 .lp-position-meta { margin-top: 8px; }
 .lp-position-meta .wallet-chip, .dlmm-wallet-meta .wallet-chip { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.dlmm-wallet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; }
+.dlmm-wallet { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin-top: 14px; }
 .dlmm-wallet + .dlmm-wallet { border-top: 1px solid var(--border); padding-top: 14px; }
 .dlmm-wallet > p, .dlmm-wallet > .dlmm-position { margin: 0; }
-.dlmm-position { padding: 14px; border-radius: 12px; box-shadow: none; overflow-wrap: anywhere; }
+.dlmm-position { box-shadow: none; overflow-wrap: anywhere; }
 .dlmm-position .text-link { display: inline-block; margin-top: 4px; white-space: normal; }
 .dlmm-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
 .dlmm-stats > div { min-width: 0; background: var(--soft); border-radius: var(--radius-sm); padding: 10px; }
@@ -1355,7 +1358,11 @@ table.data td { font-variant-numeric: tabular-nums; }
 .watch-list .watch-card > .muted { text-align: end; }
 .expense-chart { margin-top: var(--space-4); }
 
-.portfolio-summary .big-num { color: var(--text); font-size: clamp(30px, 4vw, 48px); font-weight: 600; }
+.portfolio-summary { background: var(--logo-box); color: var(--on-primary); border-color: transparent; }
+[data-theme="dark"] .portfolio-summary { background: var(--wealth-surface); color: var(--text); }
+.portfolio-summary .big-num { color: inherit; font-size: clamp(30px, 4vw, 48px); font-weight: 600; overflow-wrap: anywhere; }
+.portfolio-summary :is(.eyebrow, .crypto-breakdown .muted, .portfolio-coverage, .pill.muted, .risk-disclosure summary) { color: inherit; }
+.portfolio-summary :is(.crypto-breakdown, .risk-disclosure) { border-color: color-mix(in srgb, currentColor 25%, transparent); }
 .portfolio-summary .pill { padding: 4px 8px; }
 .portfolio-actions > h1 { flex: none; }
 .chips .chip, .chips .chip.active, [data-theme="dark"] .chips .chip.active {
@@ -1509,6 +1516,8 @@ body.login-full { background: var(--bg); color: var(--text); }
   .card { padding: var(--space-4); }
   .tbl-wrap { margin-inline: -16px; padding-inline: 16px; }
   .position-tabs { top: calc(var(--topbar-h) + env(safe-area-inset-top)); }
+  /* Add the tab strip and remaining gap to the root's topbar scroll padding. */
+  #panel-lp, #panel-lp :is(h2, a) { scroll-margin-top: calc(56px + var(--space-2)); }
   .portfolio-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .portfolio-actions > h1 { grid-column: 1 / 3; }
   .portfolio-actions > .row { display: contents; }

@@ -387,6 +387,9 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
       const panel = document.getElementById(`panel-${t.dataset.positionTab}`);
       if (panel) panel.hidden = !selected;
     }
+    if (positionTab === 'lp' && !isDesktop()) {
+      document.getElementById('panel-lp')?.scrollIntoView({ block: 'start' });
+    }
     if (previous && !isPrivat() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const marker = button.querySelector<HTMLElement>('.position-marker')!;
       const shift = previous.offsetLeft - button.offsetLeft;
@@ -1078,8 +1081,8 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
     const rows = [...lp]
       .sort((a, b) => (val(a, lpSort.key) - val(b, lpSort.key)) * (lpSort.dir === 1 ? 1 : -1));
     const arrow = (k: 'tvl' | 'fees' | 'pool'): string => (lpSort.key === k ? (lpSort.dir === 1 ? ' ↑' : ' ↓') : '');
-    const head = `<div class="between wrap" style="margin-bottom:4px"><span class="muted">Total Posisi LP (${lpSummary.count} pool)</span><span style="text-align:right">${idrBoth(lpGrandUsd)}</span></div>
-    <div class="between wrap" style="margin-bottom:8px"><div class="muted">TVL posisi <div>${idrBoth(lpTvl)}</div></div><div class="muted">Fees belum diklaim <div>${idrBoth(lpFees)}</div></div></div>`;
+    const head = `<div class="between wrap" style="margin-bottom:4px"><span class="muted">Total Posisi LP (${lpSummary.count} pool)</span><div class="lp-value">${idrBoth(lpGrandUsd)}</div></div>
+    <div class="between wrap" style="margin-bottom:8px"><div class="muted">TVL posisi <div class="lp-value">${idrBoth(lpTvl)}</div></div><div class="muted">Fees belum diklaim <div class="lp-value">${idrBoth(lpFees)}</div></div></div>`;
     if (rows.length === 0) {
       body = head + '<div class="empty">Tidak ada posisi LP pada filter ini. Token wallet ditampilkan di Daftar Aset di atas.</div>';
     } else {
@@ -1093,13 +1096,13 @@ async function walletPositionsCard(): Promise<{ content: string; status: string;
           return `<tr><td>${pool}</td><td>${protocol}</td><td>${chain}</td><td>${wallet}</td>
             <td style="text-align:right">${idrBoth(p.position_value_usd)}</td><td style="text-align:right">${idrBoth(p.unclaimed_fees_usd)}</td><td style="text-align:right">${idrBoth(p.pool_tvl_usd)}</td></tr>`;
         }
-        return `<div class="card asset-card">${pool}<div class="lp-position-meta">${protocol}${chain}${wallet}</div>
-          <div class="lp-nums"><div><span class="eyebrow">Fees belum diklaim</span>${idrBoth(p.unclaimed_fees_usd)}</div>
-          <div><span class="eyebrow">TVL posisi</span>${idrBoth(p.position_value_usd)}</div><div><span class="eyebrow">TVL pool</span>${idrBoth(p.pool_tvl_usd)}</div></div></div>`;
+        return `<div class="card">${pool}<div class="lp-position-meta">${protocol}${chain}${wallet}</div>
+          <div class="lp-nums"><div><span class="eyebrow">Fees belum diklaim</span><div class="lp-value">${idrBoth(p.unclaimed_fees_usd)}</div></div>
+          <div><span class="eyebrow">TVL posisi</span><div class="lp-value">${idrBoth(p.position_value_usd)}</div></div><div><span class="eyebrow">TVL pool</span><div class="lp-value">${idrBoth(p.pool_tvl_usd)}</div></div></div></div>`;
       }).join('');
       body = head + (desktop
         ? `<div class="tbl-wrap"><table class="data fixed"><thead><tr><th>Pool</th><th>Protokol</th><th>Chain</th><th>Wallet</th><th class="sortable" data-lpsort="tvl" style="text-align:right">TVL posisi${arrow('tvl')}</th><th class="sortable" data-lpsort="fees" style="text-align:right">Fees${arrow('fees')}</th><th class="sortable" data-lpsort="pool" style="text-align:right">TVL pool${arrow('pool')}</th></tr></thead><tbody>${entries}</tbody></table></div>`
-        : entries);
+        : `<div class="lp-positions">${entries}</div>`);
     }
   }
 
