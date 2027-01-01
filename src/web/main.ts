@@ -23,6 +23,7 @@ const bottomnav = document.getElementById('bottomnav')!;
 const topbar = document.getElementById('topbar')!;
 const pagehead = document.getElementById('pagehead')!;
 const app = document.getElementById('app')!;
+const LP_CENTER = '#/portofolio/lp-center';
 document.querySelector('.skip-link')?.addEventListener('click', (event) => {
   event.preventDefault();
   app.focus();
@@ -139,6 +140,13 @@ function paintPriceBadge(): void {
 function renderChrome(authenticated: boolean): void {
   const syncOpen = topbar.querySelector('details.badge-pop')?.hasAttribute('open');
   const h = location.hash.split('?')[0] || '#/';
+  if (h === LP_CENTER) {
+    for (const chrome of [sidebar, bottomnav, topbar]) {
+      chrome.replaceChildren();
+      chrome.style.display = 'none';
+    }
+    return;
+  }
   const desktop = isDesktop();
   const active = (hash: string) => h === hash || (hash === '#/kelola' && h.startsWith('#/kelola/'));
   // Tombol Keluar hanya bila benar-benar punya sesi (bukan sekadar bukan di #/masuk).
@@ -212,7 +220,7 @@ function renderPagehead(): void {
     pagehead.innerHTML = '';
     return;
   }
-  if (h.startsWith('#/kelola/kpr') || h === '#/portofolio') {
+  if (h.startsWith('#/kelola/kpr') || h === '#/portofolio' || h === LP_CENTER) {
     pagehead.replaceChildren();
     pagehead.style.display = 'none';
     return;
@@ -277,6 +285,7 @@ async function route(background = false, refreshChrome = true): Promise<void> {
   if (h === '#/masuk') delayNote.hidden = true;
   // Halaman masuk: fullscreen tanpa chrome (sidebar/topbar/head/nav disembunyikan).
   document.body.classList.toggle('login-full', h === '#/masuk');
+  document.body.classList.toggle('lp-center-route', h === LP_CENTER);
   if (h === '#/masuk') {
     sidebar.innerHTML = '';
     sidebar.style.display = 'none';
@@ -294,8 +303,8 @@ async function route(background = false, refreshChrome = true): Promise<void> {
     delete app.dataset.loadedRoute;
     return;
   }
-  topbar.style.display = '';
-  pagehead.style.display = '';
+  topbar.style.display = h === LP_CENTER ? 'none' : '';
+  pagehead.style.display = h === LP_CENTER ? 'none' : '';
   const changedPage = app.dataset.loadedRoute !== h;
   if (!background && changedPage) {
     pageAnimation?.cancel();
@@ -309,6 +318,10 @@ async function route(background = false, refreshChrome = true): Promise<void> {
   }
   try {
     if (h === '#/portofolio') await renderPortfolio(app, background);
+    else if (h === LP_CENTER) {
+      const { renderLpCenter } = await import('./pages/lpCenter.js');
+      if (location.hash.split('?')[0] === h) renderLpCenter(app, background);
+    }
     else if (h === '#/transaksi') await renderTransactions(app);
     else if (h === '#/akun') await renderAccounts(app, background);
     else if (h === '#/kelola/kpr' || h === '#/kelola/kpr/simulasi') await (await import('./pages/kpr.js')).renderKpr(app, h);
@@ -346,7 +359,7 @@ document.addEventListener('keydown', (e) => {
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
     if (!isDesktop()) return;
     const h = location.hash.split('?')[0] || '#/';
-    if (h === '#/masuk') return;
+    if (h === '#/masuk' || h === LP_CENTER) return;
     e.preventDefault();
     openQuickTx('expense');
   }

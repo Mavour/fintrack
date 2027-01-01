@@ -1071,6 +1071,91 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
 .dlmm-range-prices > :last-child { text-align: right; }
 .dlmm-range-prices dt { color: var(--muted); font-size: 12px; }
 .dlmm-range-prices dd { margin: 0; font-weight: 650; }
+
+/* LP Center shares the portfolio surfaces, type, and safe-area spacing. */
+.lp-center-entry {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 48px; margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radius-sm);
+}
+.lp-center-entry svg, .lp-center svg:not(.lp-center-chart) { width: 20px; height: 20px; flex: none; }
+.lp-center-route #shell { display: block; }
+.lp-center-route #app {
+  max-width: 860px; padding-top: max(14px, env(safe-area-inset-top));
+  padding-bottom: calc(108px + env(safe-area-inset-bottom));
+}
+.lp-center-route { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.lp-center, .lp-center-body, .lp-center-section, .lp-center-list, .lp-center-detail, .lp-center-cohort {
+  display: grid; min-width: 0; gap: 12px;
+}
+.lp-center h1, .lp-center h2, .lp-center h3, .lp-center p { margin: 0; }
+.lp-center .card { margin: 0; }
+.lp-center h1 { font-size: clamp(19px, 4vw, 25px); }
+.lp-center h2 { font-size: 17px; }
+.lp-center h3 { font-size: 14px; }
+.lp-center-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.lp-center-brand, .lp-center-wallet, .lp-center-controls { display: flex; align-items: center; gap: 8px; }
+.lp-center .lp-icon { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border-radius: var(--radius-sm); }
+.lp-center-wallet :is(select, input) { flex: 1; min-width: 0; min-height: 44px; width: 100%; }
+.lp-center-wallet button { flex-shrink: 0; }
+.lp-center-track { padding: 0 2px; }
+.lp-center-track form { display: grid; gap: 6px; padding-top: 8px; }
+.lp-center-track summary, .lp-center-pool summary, .lp-center-item summary, .lp-center-notice summary { cursor: pointer; }
+.lp-center-notice { position: relative; }
+.lp-center-notice summary { list-style: none; }
+.lp-center-notice summary::-webkit-details-marker { display: none; }
+.lp-center-notice > div {
+  position: absolute; z-index: 4; inset: calc(100% + 6px) 0 auto auto; width: min(250px, 80vw);
+}
+.lp-center-hero { display: grid; gap: 12px; }
+.lp-center-hero .big-num { font-size: clamp(28px, 5vw, 42px); line-height: 1.15; color: var(--text); overflow-wrap: anywhere; }
+.lp-center-hero select { min-height: 44px; }
+.lp-center-controls { flex-wrap: wrap; }
+.lp-center-controls button { flex: 1 0 auto; padding: 6px; min-height: 40px; }
+.lp-center-controls button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-dark); border-color: var(--primary); }
+.lp-center-chart { display: block; width: 100%; height: 102px; overflow: visible; }
+.lp-center-chart polyline { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lp-center-axis { stroke: var(--border); }
+.lp-center-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lp-center-metrics .card { min-width: 0; padding: 12px 9px; }
+.lp-center-metrics strong { display: block; overflow-wrap: anywhere; margin-top: 4px; }
+.lp-center-metrics span, .lp-center-sync { font-size: 12px; }
+.lp-center-stats {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; padding: 0; margin: 0;
+}
+.lp-center-stats dt, .lp-center-pool small, .lp-center-item small { color: var(--muted); font-size: 12px; }
+.lp-center-stats dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.lp-center-pool { margin: 0; }
+.lp-center-pool summary, .lp-center-item summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; min-height: 42px;
+  gap: 8px; overflow-wrap: anywhere; list-style: none;
+}
+.lp-center-pool summary::-webkit-details-marker, .lp-center-item summary::-webkit-details-marker { display: none; }
+.lp-center-pool summary small, .lp-center-item summary small { display: block; }
+.lp-center-pool[open] > summary svg { transform: rotate(90deg); }
+.lp-center-detail { margin-top: 12px; }
+.lp-center-detail a { display: flex; align-items: center; gap: 6px; width: fit-content; }
+.lp-center-item { min-width: 0; display: grid; gap: 10px; padding: 10px; background: var(--soft); border-radius: var(--radius-sm); }
+.lp-center-item[open] > summary { margin-bottom: 8px; }
+.lp-center-ranges label { color: var(--muted); font-size: 12px; }
+.lp-center-ranges > .dlmm-range-view { margin-top: 8px; }
+.lp-center-item .dlmm-range-prices dd { overflow-wrap: anywhere; }
+.lp-center-calendar-button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; min-height: 44px; }
+.lp-center-calendar-button span { margin-left: auto; color: var(--muted); font-size: 12px; }
+.lp-center-calendar { display: grid; gap: 10px; }
+.lp-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; font-size: 11px; }
+.lp-calendar-grid span { display: grid; align-content: start; overflow-wrap: anywhere; background: var(--soft); border-radius: 4px; padding: 3px 0; }
+.lp-calendar-grid small { font-size: 10px; }
+.lp-center-nav {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: fixed; z-index: 30;
+  inset: auto 0 0; max-width: 860px; margin: 0 auto;
+  padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  border: 1px solid var(--border); background: var(--card);
+}
+.lp-center-nav button {
+  display: grid; justify-items: center; align-content: center; gap: 4px; padding: 4px 1px;
+  min-height: 50px; background: transparent; border-color: transparent; color: var(--muted); font-size: 11px;
+}
+.lp-center-nav button[aria-current="page"] { background: var(--primary-soft); color: var(--primary-dark); }
 @media (max-width: 899px) {
   .dlmm-wallet-meta time { flex-basis: 100%; font-size: 12px; }
   .dlmm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

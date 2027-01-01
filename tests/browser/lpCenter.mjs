@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { chromium, devices, webkit } from 'playwright-core';
+import { buildApp } from '../../dist/server/app.js';
+import { closeDatabase } from '../../dist/server/db/database.js';
+
+Object.assign(process.env, {
+  NODE_ENV: 'production', APP_PASSWORD: 'lp-center-fixture-password',
+  SESSION_SECRET: 'lp-center-fixture-session-secret', DATABASE_PATH: ':memory:',
+  PORTFOLIO_SNAPSHOT_PATH: '', SEED_WALLETS: '[]', LOG_LEVEL: 'silent', DEBANK_ACCESS_KEY: '',
+});
+const wallet = '89moUGVa1p3Z5UnpvmHdspag8e3MFqytXDUDLmrBVkS7';
+const pool = '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6';
+const order = 'AvDTqaEsdCp8iHfHVzkYpEeFHwn44wma14FRAdEm4h5E';
+const fixtureDate = Date.now() / 1000;
+const mobileEngine = process.env.FINTRACK_LP_BROWSER === 'webkit';
+const screenshotDir = process.env.FINTRACK_LP_SCREENSHOTS;
+const { app, db } = await buildApp();
+let browser;
+try {
+  db.prepare("INSERT INTO wallets (label,address,network_type) VALUES ('Wallet uji',?,'solana')").run(wallet);
+  const baseURL = await app.listen({ port: 0, host: '127.0.0.1' });
+  browser = mobileEngine ? await webkit.launch() : await chromium.launch({ executablePath: process.env.FINTRACK_CHROMIUM_EXECUTABLE });
+  if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+
+  for (const width of [320, 375, 390, 430, 1440]) {
+    const context = await browser.newContext({
+      ...(mobileEngine && width < 900 ? devices['iPhone 13'] : {}),
+      viewport: { width, height: 844 }, baseURL, reducedMotion: 'reduce', serviceWorkers: 'block',
+    });
+    assert.equal((await context.request.post('/api/auth/login', { data: { password: process.env.APP_PASSWORD } })).status(), 200);
+    let page2Read = false;
+    await context.route('**/api/lp-center?*', async route => {
+      const query = new URL(route.request().url()).searchParams;
+      const resource = query.get('resource');
+      const closed = query.get('status') === 'closed';
+      const pro = query.get('protocol') === 'dlmm-pro';
+      const detail = query.has('pool');
+      const tx = 'fixture-opening-tx';
+      let value;
+      if (resource === 'balances') value = { balance_usd: 105, dlmm: { balance_usd: 80, unclaimed_fee_usd: 3 }, limit_orders: { balance_usd: 25, bonus_usd: 2 } };
+      else if (resource === 'performance') value = { pnl_usd: 15, dlmm: { realized_pnl_usd: 10, unrealized_pnl_usd: 5, total_deposit_usd: 125 } };
+      else if (resource === 'closed-stats') value = { complete: true, usd: { wins: 1, closed: 2 } };
+      else if (resource === 'chart') value = { data_points: [3, 10].map(value => ({ cumulative_pnl_usd: value, dlmm: { cumulative_pnl_usd: value } })) };
+      else if (resource === 'calendar') value = { data_points: [{ date_time: `${query.get('month')}-01T00:00:00+08:00`, pnl_usd: 1, dlmm: { pnl_usd: 1 } }] };
+      else if (resource === 'range') value = [];
+      else if (resource === 'positions') value = pro ? { data: [], pages: 0 }
+        : detail ? { hasNext: false, positions: [{ positionAddress: order, createdAt: fixtureDate - 100000,
+          minPrice: 1, maxPrice: 16, poolActivePrice: 2, unrealizedPnl: { balances: 80 }, pnlUsd: 5 }] }
+          : { hasNext: false, pools: closed ? [] : [{ poolAddress: pool, tokenX: 'SOL', tokenY: 'USDC', openPositionCount: 1, pnl: 5 }] };
+      else if (resource === 'orders') {
+        if (query.get('page') === '2') page2Read = true;
+        value = pro ? { data: [], pages: 0 } : detail ? { pages: 1, data: [{
+          limit_order_address: order, opened_at_signature: tx, is_ask_side: false, filled_pct: closed ? 0 : 100,
+          input_token: 'USDC', output_token: 'SOL', input_amount: 25, total_unfilled_amount: 0,
+          lower_pool_price: 85, upper_pool_price: 87, last_closed_at: closed ? fixtureDate : null,
+          opened_at: fixtureDate - 86400, realized_pnl_usd: 0,
+        }] } : { data: query.get('page') === '2' ? [] : [{ pool: { pool_address: pool, pair_name: 'SOL-USDC' }, total_orders: 1 }], pages: 2 };
+      }
+      await route.fulfill({ json: { state: 'ready', at: new Date().toISOString(), value } });
+    });
+    const page = await context.newPage();
+    page.on('pageerror', error => console.error(error.message));
+    await page.goto('/#/portofolio');
+    await page.getByRole('tab', { name: /^LP/ }).click();
+    await page.getByRole('link', { name: 'Buka LP Center' }).click();
+    const nav = page.getByRole('navigation', { name: 'Navigasi LP Center' });
+    await nav.waitFor();
+    assert.equal(await page.locator('#bottomnav:visible, #sidebar:visible').count(), 0);
+    await page.getByText('SOL/USDC', { exact: true }).click();
+    const range = page.locator('.lp-center .dlmm-range-track').first();
+    await range.waitFor();
+    const track = await range.evaluate(el => {
+      const fill = el.querySelector('.dlmm-range-fill');
+      const marker = el.querySelector('.dlmm-range-marker');
+      const style = getComputedStyle(fill);
+      return { fill: style.backgroundColor, dot: getComputedStyle(fill, '::before').backgroundColor,
+        endDot: getComputedStyle(fill, '::after').backgroundColor, width: fill.getBoundingClientRect().width,
+        marker: marker.getBoundingClientRect().width, markerColor: getComputedStyle(marker).backgroundColor };
+    });
+    assert.equal(track.fill, track.dot);
+    assert.equal(track.fill, track.endDot);
+    assert.notEqual(track.fill, track.markerColor);
+    assert.ok(track.width > track.marker * 10);
+    await page.getByRole('button', { name: 'Kalender PnL' }).click();
+    await page.getByLabel('Kalender PnL WITA').waitFor();
+    await page.getByRole('button', { name: 'Sembunyikan saldo' }).click();
+    await page.locator('.lp-center-hero .big-num').filter({ hasText: '••••' }).waitFor();
+    assert.equal(await page.locator('.lp-center-hero .big-num').innerText(), '••••');
+    await page.getByRole('button', { name: 'Sembunyikan saldo' }).click();
+    await page.getByRole('button', { name: 'Kalender PnL' }).click();
+    for (const theme of ['light', 'dark']) {
+      if (theme === 'dark') await page.getByRole('button', { name: 'Mode gelap/terang' }).click();
+      const layout = await page.evaluate(() => {
+        const nav = document.querySelector('.lp-center-nav');
+        const body = document.querySelector('.lp-center-body');
+        const max = document.documentElement.scrollHeight;
+        window.scrollTo(0, max);
+        return { scroll: document.documentElement.scrollWidth, viewport: innerWidth,
+          contentBottom: body.getBoundingClientRect().bottom, navTop: nav.getBoundingClientRect().top };
+      });
+      assert.ok(layout.scroll <= layout.viewport, `overflow ${width}px (${theme})`);
+      assert.ok(layout.contentBottom <= layout.navTop + 1, `content obscured ${width}px (${theme})`);
+      if (screenshotDir && [390, 1440].includes(width)) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: path.join(screenshotDir, `lp-${mobileEngine ? 'webkit' : 'chromium'}-${width}-${theme}.png`), fullPage: true });
+      }
+    }
+    await nav.getByRole('button', { name: 'Limit Order' }).click();
+    await page.getByText('SOL-USDC', { exact: true }).click();
+    await page.getByText('Terisi · menunggu penarikan', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Muat berikutnya' }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-more]'));
+    assert.ok(page2Read);
+    await page.getByRole('button', { name: 'Ditutup', exact: true }).click();
+    await page.getByText('SOL-USDC', { exact: true }).click();
+    await page.getByText('Dibatalkan', { exact: true }).waitFor();
+    if (screenshotDir && width === 390) {
+      await page.getByText('Dibatalkan', { exact: true }).click();
+      await page.screenshot({ path: path.join(screenshotDir, `lp-orders-${mobileEngine ? 'webkit' : 'chromium'}-390.png`), fullPage: true });
+    }
+    await nav.getByRole('button', { name: 'Screening' }).click();
+    await page.getByText(/fase 3/).waitFor();
+    await page.getByRole('link', { name: 'Kembali ke Portofolio' }).click();
+    await page.getByRole('tab', { name: /^LP/ }).waitFor();
+    assert.equal(await page.locator(width < 900 ? '#bottomnav a' : '#sidebar nav a').count(), 5);
+    await context.close();
+  }
+  console.log(`LP Center validated at 320/375/390/430/1440px on ${mobileEngine ? 'WebKit' : 'Chromium'}`);
+} finally {
+  await browser?.close();
+  await app.close();
+  closeDatabase();
+}

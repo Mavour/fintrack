@@ -6,7 +6,7 @@ import type { PositionInfo } from '@meteora-ag/dlmm';
 
 const require = createRequire(import.meta.url);
 
-export async function fetchDlmmPositionDetails(walletAddress: string): Promise<DlmmPosition[]> {
+export async function fetchDlmmPositionDetails(walletAddress: string, includeDistribution = false): Promise<DlmmPosition[]> {
   const owner = new PublicKey(walletAddress);
   // The SDK's ESM build uses an extensionless Anchor directory import in Node.
   const DLMM = require('@meteora-ag/dlmm') as {
@@ -40,6 +40,9 @@ export async function fetchDlmmPositionDetails(walletAddress: string): Promise<D
         },
         fee_x: new Decimal(data.feeX.toString()).div(new Decimal(10).pow(pool.tokenX.mint.decimals)).toFixed(),
         fee_y: new Decimal(data.feeY.toString()).div(new Decimal(10).pow(pool.tokenY.mint.decimals)).toFixed(),
+        ...(includeDistribution ? { distribution: data.positionBinData.map((bin) => ({
+          bin: bin.binId, liquidity: bin.positionLiquidity,
+        })) } : {}),
       });
     }
   }

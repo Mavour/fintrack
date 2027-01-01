@@ -7,6 +7,7 @@ import { formatIdr, formatPct, formatUsd, fmtTransactionDate, timeAgo, valuation
 import { readDecimal, readNumber } from '../lib/numericInput.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { coinAvatar } from '../lib/coinIcons.js';
+import { icons } from '../components/icons.js';
 import { wealthTrendCard } from '../lib/trend.js';
 import { bindTrendHover } from '../components/trendline.js';
 import { donut } from '../components/donut.js';
@@ -370,7 +371,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     ${lpResult.status}</div>
     <div class="position-tabs" data-slot="tabs-list" role="tablist" aria-label="Posisi portofolio">${tabs.map((t) => `<button id="tab-${t.key}" data-position-tab="${t.key}" data-slot="tabs-trigger" role="tab" aria-controls="panel-${t.key}" aria-selected="${positionTab === t.key}" tabindex="${positionTab === t.key ? 0 : -1}">${t.label}<span>${t.count}</span><i class="position-marker" aria-hidden="true"></i></button>`).join('')}</div>
     <section id="panel-assets" role="tabpanel" aria-labelledby="tab-assets" ${positionTab !== 'assets' ? 'hidden' : ''}>${assetsPanel}</section>
-    <section id="panel-lp" role="tabpanel" aria-labelledby="tab-lp" ${positionTab !== 'lp' ? 'hidden' : ''}>${lpResult.content}</section>
+    <section id="panel-lp" role="tabpanel" aria-labelledby="tab-lp" ${positionTab !== 'lp' ? 'hidden' : ''}><a class="btn-primary lp-center-entry" href="#/portofolio/lp-center">Buka LP Center ${icons.chevronRight}</a>${lpResult.content}</section>
     <section id="panel-orders" role="tabpanel" aria-labelledby="tab-orders" ${positionTab !== 'orders' ? 'hidden' : ''}>${defiSection}</section>
   </div>`, background);
   el.removeAttribute('data-private-refresh');

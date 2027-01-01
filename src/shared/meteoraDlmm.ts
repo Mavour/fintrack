@@ -10,6 +10,7 @@ export interface DlmmPosition {
   price_basis?: { bin_step: number; decimals_x: number; decimals_y: number };
   fee_x: string;
   fee_y: string;
+  distribution?: Array<{ bin: number; liquidity: string }>;
 }
 
 export interface DlmmWalletSnapshot {
