@@ -319,7 +319,7 @@ export async function renderPortfolio(el: HTMLElement, background = false): Prom
     ${defiList.map((d, i) => {
       const filled = d.filled_pct === null || d.filled_pct === undefined
         ? ''
-        : ` • terisi ${(d.filled_pct * 100).toFixed(2)}%`;
+        : ` • terisi ${(d.filled_pct * 100).toLocaleString('id-ID', { maximumFractionDigits: 2 })}%`;
       const wallets = walletChips(
         d.breakdown.map((b) => b.wallet),
         d.breakdown.map((b) => b.address),
@@ -945,7 +945,7 @@ function openDefiDetail(idx: number): void {
   const d = data_defi[idx];
   if (!d) return;
   const filled = (f: number | null): string =>
-    f === null || f === undefined ? '—' : `${(f * 100).toFixed(2)}%`;
+    f === null || f === undefined ? '—' : `${(f * 100).toLocaleString('id-ID', { maximumFractionDigits: 2 })}%`;
   const rows = d.breakdown
     .map(
       (b) => `<tr><td>${b.address ? `<a href="${escAttr(walletUrl(b.address))}" target="_blank" rel="noopener" title="Lihat detail onchain">${escHtml(b.wallet)}</a>` : escHtml(b.wallet)}</td>

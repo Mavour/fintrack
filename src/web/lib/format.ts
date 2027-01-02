@@ -37,16 +37,19 @@ export function formatKnownValuation(n: number, partial: boolean, formatter = fo
 
 export function formatPct(n: number | null): string {
   if (n === null || !Number.isFinite(n)) return '—';
-  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  return `${n >= 0 ? '+' : ''}${n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 }
 
 /** USD with $ prefix; tiny prices (<$1) get 4 decimals. */
 export function formatUsd(n: number | null): string {
   if (n === null || !Number.isFinite(n)) return '—';
   const digits = Math.abs(n) < 1 ? 4 : 2;
+  if (n !== 0 && Math.abs(n) < 0.01) {
+    return '$' + n.toLocaleString('id-ID', { maximumSignificantDigits: 8 });
+  }
   return (
     '$' +
-    n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    n.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits })
   );
 }
 

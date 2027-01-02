@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { lpRecord } from '../../shared/lpCenter.js';
+import { lpRecord, lpRows } from '../../shared/lpCenter.js';
 import { scannerAddress, scannerFrames, screeningBounds, screeningSorts } from '../../shared/screening.js';
 import { scannerAccount, scannerClient } from '../providers/screening.js';
 import { getPasswordHash, isSessionValid } from './auth.js';
@@ -25,6 +25,30 @@ const listQuery = z.object({
 });
 const detailQuery = z.object({ timeframe, before: z.coerce.number().int().positive().optional() });
 const path = z.object({ address: z.string().regex(scannerAddress), resource: z.enum(['summary', 'activity', 'holders']) });
+const modeSchema = z.enum(['dlmm', 'limit-order']);
+const centerScreen = z.object({
+  offset: z.number().int().min(0).max(10000).default(0),
+  view: z.enum(['results', 'watchlist', 'whales']),
+  config: z.object({
+    lane: z.enum(['all', 'high-volume', 'early', 'low-cap']).optional(),
+    quote: z.enum(['all', 'SOL', 'USDC', 'USDT']).optional(),
+    product: z.enum(['all', 'dlmm', 'dlmm-pro']).optional(),
+    sort: z.string().regex(/^\w{1,40}$/).optional(),
+    direction: z.enum(['asc', 'desc']).optional(),
+    launchpad: z.string().trim().min(1).max(80).optional(),
+    feePeriod: z.enum(['5m', '30m', '1h', '2h', '4h', '12h', '24h', 'lifetime']).optional(),
+    whale: z.enum(['all', 'favourite', 'observed', 'both']).optional(),
+    minWhales: z.number().int().min(0).max(10000).optional(),
+    ranges: z.record(z.string().regex(/^\w{1,40}$/), z.object({
+      min: z.number().finite().min(0).max(1e15).optional(),
+      max: z.number().finite().min(0).max(1e15).optional(),
+    })).optional(),
+    flags: z.record(z.string().regex(/^\w{1,40}$/), z.boolean()).optional(),
+    timeframe: z.enum(scannerFrames).optional(),
+    nearPct: z.number().finite().min(0).max(25).optional(),
+    trend: z.enum(['bullish', 'bearish', 'all']).optional(),
+  }),
+});
 
 export function registerScreeningRoutes(app: FastifyInstance, db: Database.Database, scanner = scannerClient()) {
   const cache = new Map<string, { value: Record<string, unknown>; stored: number }>();
@@ -67,6 +91,105 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
         scanner!('/health'), scanner!('/profile', undefined, scannerAccount).catch(() => null),
       ]);
       return { healthy: health.healthy, worker: health.worker, portfolio: profile?.portfolio ?? null };
+    });
+  });
+
+  const center = '/lp-center';
+  const preset = 'fintrack-discovery';
+  const queues = new Map<string, Promise<unknown>>();
+  const loadedConfig = new Map<string, string>();
+  for (const resource of ['capabilities', 'health']) {
+    app.get('/api/lp-screening/discovery/' + resource, { preHandler: auth }, async () =>
+      read(center + '/' + resource, () => scanner!(center + '/' + resource)));
+  }
+  app.post('/api/lp-screening/discovery/:mode', { preHandler: auth }, async (req, reply) => {
+    const mode = modeSchema.parse(lpRecord(req.params).mode);
+    const body = centerScreen.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: 'Filter screening tidak valid.' });
+    const { view, offset, config } = body.data;
+    if (mode === 'dlmm' && (config.timeframe || config.nearPct !== undefined || config.trend || config.sort === 'distancePct')) {
+      return reply.code(400).send({ error: 'Filter Supertrend khusus Limit Order.' });
+    }
+    const base = center + '/' + mode;
+    const key = JSON.stringify(config);
+    return read(JSON.stringify([base, view, offset, key]), async () => {
+      const fetchPage = async (pageOffset: number, limit: number) => {
+        const params = new URLSearchParams({ preset, offset: String(pageOffset), limit: String(limit) });
+        const page = await scanner!(base + (view === 'whales' ? '/whales' : '/results'), params, scannerAccount);
+        if (!Array.isArray(page.data) || typeof page.total !== 'number') throw new Error('Missing LP Center results');
+        return page;
+      };
+      // Keep the UI preset separate from the scanner profile used for alerts.
+      // Serialize preset writes and reads so another tab cannot replace it mid-request.
+      const work = (queues.get(mode) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+        if (loadedConfig.get(mode) !== key) {
+          await scanner!(base + '/presets/' + preset, undefined, scannerAccount, config);
+          loadedConfig.set(mode, key);
+        }
+        try {
+          if (view === 'results') return await fetchPage(offset, 25);
+          if (view === 'whales') {
+            const [page, profile] = await Promise.all([fetchPage(offset, 25), scanner!('/profile', undefined, scannerAccount).catch(() => null)]);
+            return { ...page, watchedPools: profile ? lpRows(lpRecord(profile.profile).watchlist).map(item => item.address) : null };
+          }
+          const first = await fetchPage(0, 100);
+          const pages = [first];
+          for (let start = 100; start < Number(first.total); start += 400) {
+            pages.push(...await Promise.all(Array.from({ length: Math.min(4, Math.ceil((Number(first.total) - start) / 100)) },
+              (_, index) => fetchPage(start + index * 100, 100))));
+          }
+          const unique = new Map<string, unknown>();
+          for (const row of pages.flatMap(page => page.data as unknown[])) {
+            const item = lpRecord(row);
+            const address = lpRecord(item.pool).address;
+            if (item.watchlisted === true && typeof address === 'string') unique.set(address, row);
+          }
+          const rows = [...unique.values()];
+          return { ...first, offset, data: rows.slice(offset, offset + 25), total: rows.length,
+            nextOffset: offset + 25 < rows.length ? offset + 25 : null };
+        } catch (error) {
+          loadedConfig.delete(mode);
+          throw error;
+        }
+      });
+      queues.set(mode, work);
+      try { return await work; } finally { if (queues.get(mode) === work) queues.delete(mode); }
+    });
+  });
+
+  app.get('/api/lp-screening/discovery/:mode/:address/:resource', { preHandler: auth }, async req => {
+    const { mode, address, resource } = z.object({ mode: modeSchema, address: z.string().regex(scannerAddress),
+      resource: z.enum(['summary', 'whales']) }).parse(req.params);
+    const q = detailQuery.parse(req.query);
+    const pool = center + '/' + mode + '/pools/' + address;
+    return read(JSON.stringify([pool, resource, q]), async () => {
+      if (resource === 'whales') return scanner!(pool + '/whales', undefined, scannerAccount);
+      const query = new URLSearchParams({ timeframe: q.timeframe, limit: mode === 'dlmm' ? '200' : '350' });
+      if (q.before) query.set('before', String(q.before));
+      const legacyPool = '/pools/' + address;
+      const [detail, candles, legacy, indicator, health] = await Promise.all([
+        scanner!(pool, undefined, scannerAccount), scanner!(pool + '/chart', query, scannerAccount),
+        q.before ? null : scanner!(legacyPool, query).catch(() => null),
+        mode === 'dlmm' ? scanner!(legacyPool + '/supertrend', query).catch(() => null) : null,
+        scanner!(center + '/health').catch(() => null),
+      ]);
+      const meta = lpRecord(detail.pool);
+      const samePair = (series: Record<string, unknown>) => series.address === address &&
+        series.baseMint === meta.baseMint && series.quoteMint === meta.quoteMint && series.timeframe === q.timeframe &&
+        series.priceUnit === 'quote_per_base';
+      if (meta.address !== address || !samePair(candles) || !Array.isArray(candles.data)) throw new Error('Mismatched chart identity');
+      const oldPool = lpRecord(legacy?.pool);
+      const sameLegacyPool = oldPool.address === address && oldPool.baseMint === meta.baseMint && oldPool.quoteMint === meta.quoteMint;
+      const trend = lpRecord(candles.scanner ?? (sameLegacyPool ? legacy?.scanner : null));
+      if (indicator && samePair(indicator)) {
+        const points = new Map(lpRows(indicator.data).map(point => [point.time, point]));
+        candles.data = lpRows(candles.data).map(bar => ({ ...bar, supertrend: points.get(bar.time) ?? null }));
+      }
+      return { ...detail, candles, indicator: {
+        atrLength: health?.atrLength, multiplier: health?.atrMultiplier },
+        scanner: trend, trends: sameLegacyPool ? legacy?.trends : null,
+        poolChange24hPct: sameLegacyPool ? legacy?.poolChange24hPct : null,
+        priceUsd: meta.tokenIndexPriceUsd, usdSource: 'Indeks token' };
     });
   });
 

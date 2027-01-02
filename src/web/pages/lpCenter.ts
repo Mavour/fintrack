@@ -461,7 +461,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
         <div class="lp-center-brand"><img src="/icon.svg?v=2" alt="FinTrack" width="32" height="32"><h1>LP Center</h1></div>
         <button class="btn-ghost lp-icon" data-alert-center aria-label="Notifikasi">${icons.bell}</button>
       </header>
-      <div class="lp-center-wallet">
+      ${tab === 'screening' ? '' : `<div class="lp-center-wallet">
         <select id="lp-wallet-${escAttr(options.map(wallet => wallet.address).join('-'))}" data-wallet aria-label="Wallet Solana">${walletOptions || '<option value="">Pilih wallet Solana</option>'}</select>
         <button class="btn-ghost lp-icon" data-refresh aria-label="Segarkan data" ${!selectedWallet ? 'disabled' : ''}>${icons.refresh}</button>
         <button class="btn-ghost lp-icon" data-theme-toggle aria-label="Mode gelap/terang" aria-pressed="${getTheme() === 'dark'}">${getTheme() === 'dark' ? icons.sun : icons.moon}</button>
@@ -472,7 +472,7 @@ export function renderLpCenter(host: HTMLElement, background = false): void {
           <input id="lp-wallet-input" name="address" autocomplete="off" spellcheck="false" required maxlength="44" placeholder="Alamat wallet">
           <button class="btn-primary">Pantau</button></div>
           ${message ? `<p role="status">${escHtml(message)}</p>` : ''}</form></details>
-      ${registryFailed ? '<p class="muted" role="status">Daftar wallet tersimpan belum tersedia.</p>' : ''}
+      ${registryFailed ? '<p class="muted" role="status">Daftar wallet tersimpan belum tersedia.</p>' : ''}`}
       <div class="lp-center-body" id="lp-center-body-${tab}">${selectedWallet || tab === 'screening' ? body
         : '<div class="card empty">Pilih wallet tersimpan atau pantau alamat publik Solana.</div>'}</div>
       <nav class="lp-center-nav" aria-label="Navigasi LP Center">${tabs.map(([key, label, icon]) =>

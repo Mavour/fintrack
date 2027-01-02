@@ -2,17 +2,21 @@
  * Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/
  */
 import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType,
-  PriceScaleMode, createChart, type ISeriesApi, type LineData, type UTCTimestamp } from 'lightweight-charts';
+  PriceScaleMode, createChart, type ISeriesApi, type LineData, type TickMarkFormatter, type UTCTimestamp } from 'lightweight-charts';
 import { lpNumber, lpRecord, lpRows } from '../../shared/lpCenter.js';
 import { scannerFrameSeconds, type ScannerFrame } from '../../shared/screening.js';
 
-const price = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 8, useGrouping: false });
+const price = new Intl.NumberFormat('id-ID', { maximumSignificantDigits: 10 });
 export const chartPrice = (value: unknown) => {
   const number = lpNumber(value);
   return number === null ? 'N/A' : price.format(number);
 };
 const wita = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const volumeFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact' });
+const shortDate = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', day: 'numeric', month: 'short' });
+const shortTime = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit' });
+const tickMarkFormatter: TickMarkFormatter = (time, type) => typeof time === 'number' ?
+  (type <= 2 ? shortDate : shortTime).format(time * 1000) : null;
+const volumeFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', notation: 'compact' });
 
 type Bar = {
   time: UTCTimestamp; open: number; high: number; low: number; close: number; volume: number | null; live: boolean;
@@ -64,8 +68,8 @@ export function mountTradingChart(host: HTMLElement, readout: HTMLElement, older
     grid: { vertLines: { visible: false }, horzLines: { color: grid, style: LineStyle.Dotted } },
     rightPriceScale: { borderColor: grid, scaleMargins: { top: .08, bottom: .24 } },
     timeScale: { timeVisible: true, secondsVisible: false, borderColor: grid, barSpacing: 3, minBarSpacing: 1,
-      tickMarkFormatter: (time: number) => wita.format(time * 1000) },
-    localization: { timeFormatter: (time: number) => wita.format(time * 1000) + ' WITA' },
+      tickMarkFormatter },
+    localization: { locale: 'id-ID', timeFormatter: (time: number) => wita.format(time * 1000) + ' WITA' },
     crosshair: { mode: CrosshairMode.Normal },
     handleScroll: { vertTouchDrag: false },
   });

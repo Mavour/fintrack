@@ -42,9 +42,9 @@ export function rememberApiSnapshot(path: string, data: unknown): void {
   if (snapshots.size > 80) snapshots.delete(snapshots.keys().next().value!);
 }
 
-async function req(path: string, init?: RequestInit): Promise<unknown> {
-  const read = !init?.method || init.method === 'GET';
-  const cacheable = read && path !== '/api/kpr' && !path.startsWith('/api/transactions/fee-suggestion?') && path.startsWith('/api/') && !path.startsWith('/api/auth/');
+async function req(path: string, init?: RequestInit, query = false): Promise<unknown> {
+  const read = query || !init?.method || init.method === 'GET';
+  const cacheable = read && !query && path !== '/api/kpr' && !path.startsWith('/api/transactions/fee-suggestion?') && path.startsWith('/api/') && !path.startsWith('/api/auth/');
   if (read && isApiReadPaused()) {
     if (cacheable && snapshots.has(path)) return structuredClone(snapshots.get(path));
     throw new ApiError('Pembaruan tertunda. Mencoba lagi otomatis.', 429, retryAt);
@@ -108,6 +108,7 @@ function get(path: string): Promise<unknown> {
 
 export const api = {
   get,
+  query: (p: string, body: unknown) => req(p, { method: 'POST', body: JSON.stringify(body) }, true),
   post: (p: string, body: unknown, headers?: Record<string, string>) => req(p, { method: 'POST', body: JSON.stringify(body), headers }),
   put: (p: string, body: unknown) => req(p, { method: 'PUT', body: JSON.stringify(body) }),
   patch: (p: string, body: unknown) => req(p, { method: 'PATCH', body: JSON.stringify(body) }),

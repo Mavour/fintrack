@@ -16,6 +16,7 @@ const order = 'AvDTqaEsdCp8iHfHVzkYpEeFHwn44wma14FRAdEm4h5E';
 const fixtureDate = Date.now() / 1000;
 const mobileEngine = process.env.FINTRACK_LP_BROWSER === 'webkit';
 const screenshotDir = process.env.FINTRACK_LP_SCREENSHOTS;
+const expectValue = async (field, value) => assert.equal(await field.inputValue(), value);
 const { app, db } = await buildApp();
 let browser;
 try {
@@ -66,6 +67,8 @@ try {
     const trend = { direction: 'bullish', validSupport: true, fresh: true, price: 0.0000319746,
       support: 0.000029867, distancePct: (0.000029867 / 0.0000319746 - 1) * 100, priceObservedAt: sampleTime, confirmedAt: sampleTime };
     let olderReads = 0;
+    let stale = false;
+    const screens = [];
     await context.route('**/api/lp-screening**', route => {
       const url = new URL(route.request().url());
       const timeframe = url.searchParams.get('timeframe') ?? '1h';
@@ -81,15 +84,41 @@ try {
         candles: { data: candles }, indicator: { atrLength: 10, multiplier: 3,
           data: candles.map(({ time }, i) => ({ time, direction: 'bullish', support: 0.000025 + Math.floor(i / 10) * 0.0000004,
             warmedUp: true, segment: 1 })) } };
+      const whales = { status: 'ok', favourite: 1, observed: 1, total: 1, observedAt: sampleTime,
+        positions: [{ wallet, favourite: true, observed: true, openedAt: sampleTime, currentValueSol: 4, inRange: true, status: 'active' }] };
+      const fees = { token: { status: 'unsupported', unit: 'SOL', scope: 'token_gmgn_total_fees' }, pool: {
+        usd: { status: 'ok', unit: 'USD', value: 1800, period: '24h', source: 'meteora_product_pools' },
+        sol: { status: 'ok', unit: 'SOL', value: 31, period: '24h', source: 'meteora_product_pools', equivalent: true },
+      } };
+      if (url.pathname.endsWith('/capabilities')) value = {
+        ranges: ['marketCapUsd', 'tokenTotalFeesSol', 'poolFeesSol', 'poolFeesUsd'], unavailable: ['tokenTotalFeesSol'],
+        flags: [], quote: ['SOL'], product: ['dlmm'], feePeriods: ['24h'],
+        presets: { dlmm: ['semua', 'low-cap', 'custom'], 'limit-order': ['semua', 'custom'] },
+      };
+      if (url.pathname.endsWith('/health')) value = { healthy: true, whaleRadar: { status: 'ok' } };
+      if (url.pathname.endsWith('/whales')) value = { whales };
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataJSON();
+        const dlmm = url.pathname.endsWith('/dlmm');
+        const newToken = { ...market, name: 'NEW-SOL' };
+        const item = { pool: dlmm ? newToken : market, scanner: dlmm ? null : trend, fees,
+          metrics: { marketCapUsd: 1790000, volumeUsd_1h: 2000, holderCount: 3800, tokenAgeSec: 120 }, whales };
+        screens.push({ dlmm, ...body });
+        value = { asOf: Math.floor(Date.now() / 1000), total: 1, data: [body.view === 'whales' ?
+          { ...item, pool: { ...market, address: order, name: 'OUTSIDE-SOL' }, matches: false, excludedBy: ['lane'] } : item] };
+      }
+      if (url.pathname.includes('/dlmm/') && url.pathname.endsWith('/summary')) {
+        value = { ...value, scanner: null, fees, candles: { data: candles.slice(-2) }, indicator: {} };
+      }
       if (url.pathname === '/api/lp-screening') value = { asOf: sampleTime, total: 1, nearTotal: 1, data: [{ pool: market, scanner: trend }] };
       if (url.searchParams.has('before')) {
         value.candles = { data: candles.map(bar => ({ ...bar, time: bar.time - length * step })) };
         olderReads++;
-      } else if (value.candles) value.candles.nextBefore = candles[0].time;
+      } else if (value.candles && !url.pathname.includes('/dlmm/')) value.candles.nextBefore = candles[0].time;
       if (url.pathname.endsWith('/activity')) value = { pool: { '1h': { volumeUsd: 2220, uniqueTraders: 20 } },
         token: { '1h': { volumeUsd: 5500, buyVolumeUsd: 3000, sellVolumeUsd: 2500, buyCount: 20, sellCount: 32 } }, tokenOrganicScore: 56.83 };
       if (url.pathname.endsWith('/holders')) value = { holderCount: 3242, security: { mintAuthorityDisabled: true } };
-      return route.fulfill({ json: { state: 'live', value } });
+      return route.fulfill({ json: { state: stale && route.request().method() === 'POST' ? 'stale' : 'live', value } });
     });
     const page = await context.newPage();
     page.on('pageerror', error => console.error(error.message));
@@ -163,18 +192,90 @@ try {
       await page.screenshot({ path: path.join(screenshotDir, `lp-orders-${mobileEngine ? 'webkit' : 'chromium'}-390.png`), fullPage: true });
     }
     await nav.getByRole('button', { name: 'Screening' }).click();
+    await page.getByText('1 pool memenuhi filter', { exact: true }).waitFor();
+    const early = page.getByRole('button', { name: /NEW-SOL/ });
+    await page.getByRole('button', { name: 'Baru', exact: true }).click();
+    await early.waitFor();
+    assert.equal(screens.findLast(item => item.view === 'results').config.lane, 'early');
+    assert.equal(screens.findLast(item => item.view === 'results').config.timeframe, undefined);
+    await early.click();
+    await page.getByRole('dialog').locator('[data-signal]').getByText('N/A', { exact: true }).waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'Tutup', exact: true }).click();
+    await page.locator('[data-results]').getByRole('button', { name: /Favourite Whale/ }).click();
+    await page.getByRole('dialog').getByText(/1 wallet unik/).waitFor();
+    await page.getByRole('dialog').getByText('Favourite / Observed', { exact: true }).waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'Tutup', exact: true }).click();
+    await page.getByText(/Di luar filter · Kategori discovery/).waitFor();
+    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    const filter = page.getByRole('dialog', { name: 'Filter DLMM' });
+    await filter.getByRole('button', { name: 'Token', exact: true }).click();
+    const cap = filter.getByRole('textbox', { name: 'Market cap Maks', exact: true });
+    await cap.pressSequentially('3000000');
+    await expectValue(cap, '3.000.000');
+    await cap.press('ArrowLeft');
+    await cap.press('Backspace');
+    await expectValue(cap, '300.000');
+    await cap.fill('3000000');
+    assert.ok(await filter.getByRole('textbox', { name: 'Total Fees Min', exact: true }).isDisabled());
+    if (screenshotDir && [320, 390, 1440].includes(width)) {
+      await page.screenshot({ path: path.join(screenshotDir, `filter-${width}-dark.png`) });
+    }
+    await filter.getByRole('button', { name: 'Pool & Farming' }).click();
+    const feeInput = filter.locator('[data-metric="poolFeesSol"] input').first();
+    await feeInput.fill('0');
+    await expectValue(feeInput, '0');
+    await feeInput.press('Backspace');
+    await expectValue(feeInput, '');
+    await feeInput.fill('1017.6829');
+    await expectValue(feeInput, '1.017,6829');
+    await feeInput.fill('30');
+    await filter.getByRole('button', { name: 'Terapkan' }).click();
+    await early.waitFor();
+    let screen = screens.findLast(item => item.view === 'results');
+    assert.equal(screen.config.ranges.marketCapUsd.max, 3000000);
+    assert.equal(screen.config.ranges.poolFeesSol.min, 30);
+    await page.locator('[data-mode="limit-order"]').click();
     const row = page.getByRole('button', { name: /IMAGINE-SOL/ });
+    await row.waitFor();
+    screen = screens.findLast(item => item.view === 'results');
+    assert.equal(screen.dlmm, false);
+    assert.equal(screen.config.ranges, undefined);
+    await page.locator('[data-frame]').selectOption('4h');
+    await row.waitFor();
+    await page.locator('[data-mode="dlmm"]').click();
+    await early.waitFor();
+    await page.getByRole('button', { name: 'Filter (2)', exact: true }).waitFor();
+    assert.equal(screens.findLast(item => item.view === 'results').config.ranges.marketCapUsd.max, 3000000);
+    if (screenshotDir) for (const theme of ['dark', 'light']) {
+      await page.evaluate(mode => document.documentElement.dataset.theme = mode, theme);
+      await page.screenshot({ path: path.join(screenshotDir, `discovery-${width}-${theme}.png`) });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    }
+    stale = true;
+    await page.getByRole('button', { name: /Live|Cache/ }).first().click();
+    await page.getByText(/Data terakhir · Status aktif/).waitFor();
+    stale = false;
+    if (width === 390) {
+      await page.reload();
+      const screening = page.getByRole('navigation', { name: 'Navigasi LP Center' }).getByRole('button', { name: 'Screening' });
+      await screening.click();
+      await early.waitFor();
+      await page.getByRole('button', { name: 'Filter (2)', exact: true }).waitFor();
+    }
+    await page.locator('[data-mode="limit-order"]').click();
+    assert.equal(await page.locator('[data-frame]').inputValue(), '4h');
     await row.click();
     let detail = page.getByRole('dialog');
-    await detail.getByText('0.0000319746', { exact: false }).waitFor();
-    await detail.getByText('-15.65% · 24j', { exact: true }).waitFor();
-    await detail.getByText(/-6.59% ke support/).waitFor();
+    await detail.getByText('0,0000319746', { exact: false }).waitFor();
+    await detail.getByText('-15,65% · 24j', { exact: true }).waitFor();
+    await detail.getByText(/-6,59% ke support/).waitFor();
     const chart = detail.locator('[data-candle-surface]');
     assert.ok(await chart.locator('canvas').count() > 0);
     if (screenshotDir && width === 390) {
       await detail.locator('.modal-scroll').evaluate(el => { el.scrollTop = 0; });
       await page.screenshot({ path: path.join(screenshotDir, 'chart-' + (mobileEngine ? 'webkit' : 'chromium') + '.png') });
     }
+    olderReads = 0;
     const older = page.waitForResponse(response => new URL(response.url()).searchParams.has('before'), { timeout: 10_000 });
     await chart.focus();
     for (let i = 0; i < 25 && !olderReads; i++) {
@@ -188,7 +289,19 @@ try {
     assert.ok(await detail.evaluate(el => el.classList.contains('scan-fullscreen')));
     await detail.getByRole('button', { name: 'Layar penuh' }).click();
     await detail.getByRole('button', { name: 'Pengaturan chart' }).click();
-    await detail.getByRole('checkbox', { name: 'Volume' }).uncheck();
+    const volume = detail.getByRole('checkbox', { name: 'Volume' });
+    assert.ok(await volume.evaluate(input => input.offsetHeight <= 20 && input.closest('label').offsetHeight >= 44));
+    const screenCount = screens.length;
+    await volume.uncheck();
+    await detail.getByRole('checkbox', { name: 'Log' }).check();
+    await detail.locator('[data-chart-price]').selectOption('USD');
+    await detail.getByText('OHLCV historis dalam USD tidak tersedia.').waitFor();
+    await detail.locator('[data-chart-price]').selectOption('SOL');
+    assert.equal(screens.length, screenCount);
+    if (screenshotDir && width === 390) {
+      await detail.locator('.modal-scroll').evaluate(el => { el.scrollTop = 0; });
+      await page.screenshot({ path: path.join(screenshotDir, 'chart-settings-390.png') });
+    }
     await detail.getByRole('button', { name: 'Pengaturan chart' }).click();
     await detail.getByRole('button', { name: 'Token · Jupiter' }).click();
     await detail.getByText('20 beli', { exact: true }).waitFor();

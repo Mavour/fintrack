@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +11,8 @@ import { consumeScannerEvents, orderSignals, pnlSignals, rangeSignals, sourceHea
 import { alertSettings, drainPush, queueAlert, readAlertState } from '../src/server/services/lpAlertStore.js';
 import { chartRows, trendRuns } from '../src/web/lib/screenChart.js';
 import { scannerClient } from '../src/server/providers/screening.js';
+import { registerScreeningRoutes } from '../src/server/routes/screening.js';
+import { createSession, setPasswordHash } from '../src/server/routes/auth.js';
 
 let db: Database.Database;
 const now = 1_798_796_659_000;
@@ -121,6 +125,56 @@ it('authenticates the internal route and refuses cleartext remote transport or r
     headers: { Authorization: 'Bearer test-token' }, redirect: 'error',
   }]);
   expect(scannerClient({ SCANNER_API_TOKEN: 'test-token', SCANNER_API_URL: 'http://example.com/internal/technical-scanner/v1' })).toBeNull();
+});
+
+it('isolates discovery presets, validates quote history and serves cached results as stale', async () => {
+  const app = Fastify();
+  await app.register(cookie);
+  setPasswordHash(db, 'test-session-hash');
+  const headers = { cookie: 'session=' + createSession(db) };
+  const asOf = now / 1000;
+  const poolMeta = { address: pool, baseMint, quoteMint };
+  let failed = false;
+  const scanner = vi.fn(async (path: string, query?: URLSearchParams, _account?: string, body?: unknown) => {
+    if (path.endsWith('/presets/fintrack-discovery')) return { config: body, asOf };
+    if (path.endsWith('/results')) {
+      if (failed) throw new Error('timeout');
+      expect(query?.get('preset')).toBe('fintrack-discovery');
+      expect(query?.get('limit')).toBe('25');
+      return { asOf, data: [{ pool: poolMeta, scanner: null }], total: 1 };
+    }
+    if (path.endsWith('/chart')) return { ...poolMeta, timeframe: '1h', priceUnit: 'quote_per_base',
+      data: [{ time: 3600, open: 10, close: 10, low: 10, high: 10 }] };
+    if (path.endsWith('/health')) return { asOf, atrLength: 10, atrMultiplier: 3 };
+    if (path.startsWith('/lp-center/')) return { pool: poolMeta };
+    throw new Error('No scanner candle history');
+  });
+  registerScreeningRoutes(app, db, scanner);
+  const active = vi.spyOn(Date, 'now');
+  try {
+    const base = '/api/lp-screening/discovery/';
+    const payload = { view: 'results', config: { ranges: { marketCapUsd: { max: 3_000_000 }, poolFeesSol: { min: 30 } } } };
+    expect((await app.inject({ method: 'POST', url: base + 'dlmm', payload })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: base + 'dlmm', headers, payload:
+      { ...payload, config: { timeframe: '1h' } } })).statusCode).toBe(400);
+    const post = (mode: string, payload: object) => app.inject({ method: 'POST', url: base + mode, headers, payload });
+    const dlmm = await post('dlmm', payload);
+    expect(dlmm.json()).toMatchObject({ state: 'live', value: { total: 1, data: [{ scanner: null }] } });
+    await post('limit-order', { view: 'results', config: { timeframe: '4h' } });
+    const writes = scanner.mock.calls.filter(([route]) => route.includes('/presets/'));
+    expect(writes.map(([route, , account, config]) => [route, account, config])).toEqual([
+      ['/lp-center/dlmm/presets/fintrack-discovery', 'fintrack-owner', payload.config],
+      ['/lp-center/limit-order/presets/fintrack-discovery', 'fintrack-owner', { timeframe: '4h' }],
+    ]);
+    const chart = await app.inject({ url: base + 'dlmm/' + pool + '/summary', headers });
+    expect(chart.json()).toMatchObject({ state: 'live', value: { candles: { data: [{ time: 3600 }] }, scanner: {} } });
+    active.mockReturnValue(Date.now() + 4000);
+    failed = true;
+    expect((await post('dlmm', payload)).json()).toMatchObject({ state: 'stale', value: { total: 1 } });
+  } finally {
+    active.mockRestore();
+    await app.close();
+  }
 });
 
 it('plots only confirmed matching segments and leaves gaps and flips open', () => {

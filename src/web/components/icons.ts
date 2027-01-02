@@ -22,6 +22,8 @@ export const icons = {
     `<path d="M4 4l16 16"/><path d="M10.6 5.9A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.3 3.9M6.6 6.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5c1.1 0 2.2-.2 3.1-.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>`,
   ),
   search: wrap(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>`),
+  filter: wrap(`<path d="M3 5h18l-7 8v6l-4-2v-4z"/>`),
+  layers: wrap(`<path d="m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>`),
   bell: wrap(`<path d="M18 8a6 6 0 0 0-12 0c0 8-3 8-3 10h18c0-2-3-2-3-10M10 21h4"/>`),
   clock: wrap(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`),
   refresh: wrap(`<path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 12-2L20 9M4 15l2.5 3a7 7 0 0 0 12-2"/>`),
