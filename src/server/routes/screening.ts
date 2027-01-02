@@ -164,11 +164,16 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
     const pool = center + '/' + mode + '/pools/' + address;
     return read(JSON.stringify([pool, resource, q]), async () => {
       if (resource === 'whales') return scanner!(pool + '/whales', undefined, scannerAccount);
-      const query = new URLSearchParams({ timeframe: q.timeframe, limit: mode === 'dlmm' ? '200' : '350' });
+      // Large on-demand time ranges are rejected by Meteora. A 15m bar uses three 5m bars.
+      const chartLimit = mode === 'limit-order' ? '350' : q.timeframe === '15m' ? '24' : '50';
+      const query = new URLSearchParams({ timeframe: q.timeframe, limit: chartLimit });
       if (q.before) query.set('before', String(q.before));
+      const chartQuery = new URLSearchParams(query);
+      // The on-demand reader rounds before - 1 down, then excludes bars closing after that boundary.
+      if (mode === 'dlmm' && q.before) chartQuery.set('before', String(q.before + 1));
       const legacyPool = '/pools/' + address;
       const [detail, candles, legacy, indicator, health] = await Promise.all([
-        scanner!(pool, undefined, scannerAccount), scanner!(pool + '/chart', query, scannerAccount),
+        scanner!(pool, undefined, scannerAccount), scanner!(pool + '/chart', chartQuery, scannerAccount),
         q.before ? null : scanner!(legacyPool, query).catch(() => null),
         mode === 'dlmm' ? scanner!(legacyPool + '/supertrend', query).catch(() => null) : null,
         scanner!(center + '/health').catch(() => null),

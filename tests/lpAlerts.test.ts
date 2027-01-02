@@ -143,8 +143,16 @@ it('isolates discovery presets, validates quote history and serves cached result
       expect(query?.get('limit')).toBe('25');
       return { asOf, data: [{ pool: poolMeta, scanner: null }], total: 1 };
     }
-    if (path.endsWith('/chart')) return { ...poolMeta, timeframe: '1h', priceUnit: 'quote_per_base',
-      data: [{ time: 3600, open: 10, close: 10, low: 10, high: 10 }] };
+    if (path.endsWith('/chart')) {
+      const dlmm = path.startsWith('/lp-center/dlmm/');
+      const timeframe = query?.get('timeframe');
+      const limit = query?.get('limit');
+      const accepted = limit === (dlmm ? timeframe === '15m' ? '24' : '50' : '350');
+      return { ...poolMeta, timeframe, priceUnit: 'quote_per_base',
+        status: accepted ? 'ok' : 'unavailable',
+        data: accepted ? [{ time: 3600, open: 10, close: 10, low: 10, high: 10 }] : [],
+        nextBefore: accepted ? 3600 : null };
+    }
     if (path.endsWith('/health')) return { asOf, atrLength: 10, atrMultiplier: 3 };
     if (path.startsWith('/lp-center/')) return { pool: poolMeta };
     throw new Error('No scanner candle history');
@@ -166,8 +174,16 @@ it('isolates discovery presets, validates quote history and serves cached result
       ['/lp-center/dlmm/presets/fintrack-discovery', 'fintrack-owner', payload.config],
       ['/lp-center/limit-order/presets/fintrack-discovery', 'fintrack-owner', { timeframe: '4h' }],
     ]);
-    const chart = await app.inject({ url: base + 'dlmm/' + pool + '/summary', headers });
-    expect(chart.json()).toMatchObject({ state: 'live', value: { candles: { data: [{ time: 3600 }] }, scanner: {} } });
+    for (const [mode, query] of [['dlmm', ''], ['dlmm', '?timeframe=15m&before=7200'], ['limit-order', '?before=7200']]) {
+      const chart = await app.inject({ url: base + mode + '/' + pool + '/summary' + query, headers });
+      expect(chart.json()).toMatchObject({ state: 'live', value: {
+        candles: { status: 'ok', data: [{ time: 3600 }], nextBefore: 3600 }, scanner: {},
+      } });
+    }
+    expect(scanner.mock.calls.find(([route, query]) =>
+      route.endsWith('/chart') && query?.get('timeframe') === '15m')?.[1]?.get('before')).toBe('7201');
+    expect(scanner.mock.calls.find(([route]) =>
+      route.includes('/limit-order/') && route.endsWith('/chart'))?.[1]?.get('before')).toBe('7200');
     active.mockReturnValue(Date.now() + 4000);
     failed = true;
     expect((await post('dlmm', payload)).json()).toMatchObject({ state: 'stale', value: { total: 1 } });
