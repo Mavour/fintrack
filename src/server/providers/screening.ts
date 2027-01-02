@@ -16,11 +16,12 @@ export function scannerClient(env = process.env, request = fetch) {
       !(url.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(url.hostname)))) return null;
   const base = url.origin + prefix;
   return async (path: string, query = new URLSearchParams(), account?: typeof scannerAccount, body?: unknown) => {
+    const chart = /^\/lp-center\/dlmm\/pools\/[^/]+\/chart$/.test(path);
     const response = await request(base + path + '?' + query, {
       method: body === undefined ? 'GET' : 'PUT',
       headers: { Authorization: `Bearer ${token}`, ...(account ? { 'X-FinTrack-User': account } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(3000),
+      body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(chart ? 7000 : 3000),
     });
     if (!response.ok) throw Object.assign(new Error('ScreeningLP unavailable'), { status: response.status });
     const frame = lpRecord(await response.json());

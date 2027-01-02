@@ -104,7 +104,9 @@ try {
         sol: { status: 'ok', unit: 'SOL', value: 139.21, period: '24h', source: 'meteora_product_pools', equivalent: true },
       } };
       if (url.pathname.endsWith('/capabilities')) value = {
-        ranges: ['tokenAgeSec', 'tokenLiquidityUsd', 'marketCapUsd', 'fdvUsd', 'tokenTotalFeesSol', 'poolFeesSol', 'poolFeesUsd'], unavailable: ['tokenTotalFeesSol'],
+        ranges: ['tokenAgeSec', 'tokenLiquidityUsd', 'marketCapUsd', 'fdvUsd', 'tokenTotalFeesSol', 'poolFeesSol', 'poolFeesUsd',
+          'tokenVolumeUsd_1h', 'tokenSwapCount_1h', 'poolVolumeUsd_1h', 'poolSwapCount_1h'], unavailable: ['tokenTotalFeesSol'],
+        trendingWindows: ['5m', '1h', '24h'],
         flags: [], quote: ['SOL'], product: ['dlmm'], feePeriods: ['24h'],
         presets: { dlmm: ['semua', 'low-cap', 'custom'], 'limit-order': ['semua', 'custom'] },
       };
@@ -115,19 +117,27 @@ try {
         const dlmm = url.pathname.endsWith('/dlmm');
         const newToken = { ...market, address: liveWar, name: 'LiveWar-SOL', tokenChange24hPct: 18646.81 };
         const item = { pool: dlmm ? newToken : market, scanner: dlmm ? null : trend, fees,
-          metrics: { marketCapUsd: 1790000, volumeUsd_1h: 2000, holderCount: 3800, tokenAgeSec: 7200 }, whales };
+          metrics: { marketCapUsd: 1790000, poolVolumeUsd_1h: 2000, poolSwapCount_1h: 6, tokenVolumeUsd_1h: 9000,
+            tokenSwapCount_1h: 120, tokenPriceChangePct_1h: 8.2, tokenPriceChangePct_5m: -2.5,
+            tokenPriceChangePct_24h: 18646.81, holderCount: 3800, tokenAgeSec: 7200 }, whales };
         screens.push({ dlmm, ...body });
         const min = body.config.ranges?.poolFeesSol?.min;
         const matched = min === undefined || item.fees.pool.sol.value >= min;
-        value = { asOf: Math.floor(Date.now() / 1000), total: matched ? 1 : 0, data: body.view === 'whales' ?
-          [{ ...item, pool: { ...market, address: order, name: 'OUTSIDE-SOL' }, matches: false, excludedBy: ['lane'] }] : matched ? [item] : [] };
+        const unsupported = body.config.lane === 'trending' && body.config.activityWindow === '6h';
+        const outside = { ...item, pool: { ...market, address: order, name: 'OUTSIDE-SOL' }, matches: false,
+          outsideCatalog: true, excludedBy: ['lane'] };
+        const data = body.view === 'whales' ? [outside] : body.view === 'watchlist' ? [item, outside,
+          { pool: { address: wallet }, pendingWatch: true, metrics: {} }] :
+          matched && !unsupported ? [item] : [];
+        value = { asOf: Math.floor(Date.now() / 1000), total: data.length, data,
+          trending: body.config.lane === 'trending' ? { supported: !unsupported } : null };
       }
       if (url.pathname.includes('/dlmm/') && url.pathname.endsWith('/summary')) {
         value = { ...value, pool: { ...market, address: liveWar, name: 'LiveWar-SOL', tokenChange24hPct: 18646.81 },
           scanner: { price: .000003956545613, priceFresh: false, priceObservedAt: 1798863900 },
           priceUsd: .0003473804868, usdSource: 'Indeks token', poolChange24hPct: null, fees,
           candles: { data: timeframe === '5m' ? liveWar5m : candles.slice(-4), status: 'ok' },
-          indicator: { atrLength: 10, multiplier: 3 } };
+          indicator: { atrLength: 10, multiplier: 3, source: 'on_demand_closed_candles', status: 'insufficient_data' } };
       }
       if (url.pathname === '/api/lp-screening') {
         legacyScreens.push(Object.fromEntries(url.searchParams));
@@ -215,7 +225,30 @@ try {
     }
     await nav.getByRole('button', { name: 'Screening' }).click();
     await page.getByText('1 pool memenuhi filter', { exact: true }).waitFor();
-    const early = page.getByRole('button', { name: /LiveWar-SOL/ });
+    const early = page.locator('[data-results]').getByRole('button', { name: /LiveWar-SOL/ });
+    await early.getByText('+8,2%', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Trending', exact: true }).click();
+    await early.waitFor();
+    assert.equal(screens.findLast(item => item.view === 'results').config.sort, 'windowVolume');
+    if (screenshotDir && width === 390) await page.screenshot({ path: path.join(screenshotDir, 'dlmm-trending-390.png') });
+    await page.getByRole('combobox', { name: 'Periode volume' }).selectOption('5m');
+    await early.getByText('-2,5%', { exact: true }).waitFor();
+    assert.equal(screens.findLast(item => item.view === 'results').config.activityWindow, '5m');
+    await page.getByRole('combobox', { name: 'Urutkan', exact: true }).selectOption('feeTvl24hPct');
+    await early.waitFor();
+    assert.equal(screens.findLast(item => item.view === 'results').config.sort, 'feeTvl24hPct');
+    await page.getByRole('combobox', { name: 'Periode volume' }).selectOption('6h');
+    await page.getByText('Ranking Trending 6h belum tersedia.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Watchlist', exact: true }).click();
+    const watchlist = page.locator('[data-results]');
+    await watchlist.getByRole('button', { name: /OUTSIDE-SOL/ }).waitFor();
+    await watchlist.getByText('Di luar filter', { exact: true }).waitFor();
+    await watchlist.getByText('Tersimpan · Menunggu sinkron', { exact: true }).waitFor();
+    assert.equal(await watchlist.locator('[data-pool]').count(), 3);
+    assert.equal(await early.getByText('N/A', { exact: true }).count(), 1);
+    assert.equal(screens.findLast(item => item.view === 'watchlist').config.lane, 'all');
+    if (screenshotDir && width === 390) await page.screenshot({ path: path.join(screenshotDir, 'dlmm-watchlist-390.png') });
+    await page.getByRole('combobox', { name: 'Periode volume' }).selectOption('1h');
     await page.getByRole('button', { name: 'Baru', exact: true }).click();
     await early.waitFor();
     assert.equal(screens.findLast(item => item.view === 'results').config.lane, 'early');
@@ -265,7 +298,9 @@ try {
       input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }));
     });
     await expectValue(cap, '3.000.000');
-    assert.ok(await filter.getByRole('textbox', { name: 'Total Fees Min', exact: true }).isDisabled());
+    assert.ok(await filter.getByRole('textbox', { name: 'Total Fees token Min', exact: true }).isDisabled());
+    await filter.getByRole('textbox', { name: 'Volume token 1h Min', exact: true }).fill('4000');
+    assert.equal(await filter.getByRole('textbox', { name: 'Volume pool 1h Min', exact: true }).isVisible(), false);
     const ageUnit = filter.getByRole('combobox', { name: /Satuan umur token/i });
     await ageUnit.selectOption('3600');
     await filter.getByRole('textbox', { name: 'Umur token Min' }).fill('1,5');
@@ -292,6 +327,8 @@ try {
       await page.setViewportSize({ width, height: 844 });
     }
     await filter.getByRole('button', { name: 'Pool & Farming' }).click();
+    await filter.getByRole('textbox', { name: 'Volume pool 1h Min', exact: true }).fill('1000');
+    assert.equal(await filter.getByRole('textbox', { name: 'Volume token 1h Min', exact: true }).isVisible(), false);
     const feeInput = filter.locator('[data-metric="poolFeesSol"] input').first();
     await feeInput.fill('0');
     await expectValue(feeInput, '0');
@@ -309,12 +346,22 @@ try {
     assert.equal(screens.length, screensBeforeInvalid);
     await feeMax.fill('');
     await feeInput.fill('30');
+    if (screenshotDir && width === 390) {
+      await filter.locator('[data-metric="poolFeesSol"]').evaluate(el => {
+        const scroll = el.closest('.modal-scroll');
+        const rect = el.getBoundingClientRect();
+        scroll.scrollTop += rect.top - scroll.getBoundingClientRect().top - (scroll.clientHeight - rect.height) / 2;
+      });
+      await page.screenshot({ path: path.join(screenshotDir, 'dlmm-pool-fee-390.png') });
+    }
     await filter.getByRole('button', { name: 'Terapkan' }).click();
     await early.waitFor();
     let screen = screens.findLast(item => item.view === 'results');
     assert.equal(screen.config.ranges.marketCapUsd.max, 3000000);
     assert.equal(screen.config.ranges.poolFeesSol.min, 30);
     assert.equal(screen.config.ranges.tokenAgeSec.min, 5400);
+    assert.equal(screen.config.ranges.tokenVolumeUsd_1h.min, 4000);
+    assert.equal(screen.config.ranges.poolVolumeUsd_1h.min, 1000);
     await page.locator('[data-mode="limit-order"]').click();
     const row = page.getByRole('button', { name: /IMAGINE-SOL/ });
     await row.waitFor();
@@ -346,7 +393,7 @@ try {
     await row.waitFor();
     await page.locator('[data-mode="dlmm"]').click();
     await early.waitFor();
-    await page.getByRole('button', { name: 'Filter (3)', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Filter (5)', exact: true }).waitFor();
     assert.equal(screens.findLast(item => item.view === 'results').config.ranges.marketCapUsd.max, 3000000);
     if (screenshotDir) for (const theme of ['dark', 'light']) {
       await page.evaluate(mode => document.documentElement.dataset.theme = mode, theme);
@@ -362,15 +409,15 @@ try {
       const screening = page.getByRole('navigation', { name: 'Navigasi LP Center' }).getByRole('button', { name: 'Screening' });
       await screening.click();
       await early.waitFor();
-      await page.getByRole('button', { name: 'Filter (3)', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Filter (3)', exact: true }).click();
+      await page.getByRole('button', { name: 'Filter (5)', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Filter (5)', exact: true }).click();
       const restored = page.getByRole('dialog', { name: 'Filter DLMM' });
       await restored.getByRole('button', { name: 'Token', exact: true }).click();
       await expectValue(restored.getByRole('textbox', { name: 'Umur token Min' }), '1,5');
       await restored.getByRole('button', { name: 'Reset', exact: true }).click();
       await expectValue(restored.getByRole('textbox', { name: 'Market cap Maks', exact: true }), '');
       await restored.getByRole('button', { name: 'Batal', exact: true }).click();
-      await page.getByRole('button', { name: 'Filter (3)', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Filter (5)', exact: true }).waitFor();
     }
     await page.locator('[data-mode="limit-order"]').click();
     assert.equal(await page.locator('[data-frame]').inputValue(), '4h');

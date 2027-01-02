@@ -1745,6 +1745,7 @@ body.login-full { background: var(--bg); color: var(--text); }
   font-size: 11px; padding: 2px 7px; border-radius: 999px; }
 .scan-whale.observed span { background: #163b55; color: #d2edff; border-color: #36739b; }
 .scan-badges small { color: var(--muted); font-size: 11px; }
+.scan-badges .scan-watch-badge { padding: 2px 7px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: 999px; }
 .scan-whale-pools { padding: 10px; }
 .scan-whale-pools h3 { margin: 0; font-size: 15px; }
 .scan-whale-pools .btn-ghost { color: var(--primary-dark); min-height: 44px; padding: 4px; }

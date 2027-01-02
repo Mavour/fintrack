@@ -23,10 +23,27 @@ const savedScreen = 'fintrack-screening-v2:dlmm';
 const defaultState = (): ScreenState => ({
   config: defaultScreen(), preset: 'semua', window: '1h', display: 'market', watchlist: false,
 });
+const poolMetric = (key: string) => key.replace(/^(volumeUsd|swapCount)_/, (_, field) =>
+  field === 'volumeUsd' ? 'poolVolumeUsd_' : 'poolSwapCount_');
 function restoreScreen(): ScreenState {
   try {
     const saved = JSON.parse(localStorage.getItem(savedScreen) ?? 'null');
-    if (saved?.config && Object.hasOwn(windows, saved.window)) return { ...defaultState(), ...saved };
+    if (saved?.config && Object.hasOwn(windows, saved.window)) {
+      const restored: ScreenState = { ...defaultState(), ...saved, config: { ...defaultScreen(), ...saved.config } };
+      const { config } = restored;
+      if (config.ranges) for (const [key, bounds] of Object.entries(config.ranges)) {
+        const metric = poolMetric(key);
+        if (metric === key) continue;
+        config.ranges[metric] ??= bounds;
+        delete config.ranges[key];
+      }
+      config.sort = poolMetric(config.sort);
+      if (config.lane === 'high-volume' && restored.preset === 'custom') {
+        config.lane = 'trending';
+        if (config.sort === 'poolVolumeUsd_' + restored.window) config.sort = 'windowVolume';
+      }
+      return restored;
+    }
   } catch { /* A previous local preference can be malformed. */ }
   return defaultState();
 }
@@ -133,10 +150,10 @@ function mountDlmm(host: HTMLElement) {
   const pages = (previous: boolean, next: boolean, type: string) => previous || next ? `<div class="scan-pages">
     ${previous ? `<button data-${type}="prev">Sebelumnya</button>` : ''}
     ${next ? `<button data-${type}="next">Berikutnya</button>` : ''}</div>` : '';
-  const discoveryViews = { 'high-volume': 'Trending', early: 'Baru', all: 'Semua', watchlist: 'Watchlist' };
+  const discoveryViews = { trending: 'Trending', early: 'Baru', all: 'Semua', watchlist: 'Watchlist' };
   function controls() {
     const lane = state().watchlist ? 'watchlist' : config().lane ?? 'all';
-    const sorts = sortChoices(capabilities, state().window);
+    const sorts = sortChoices(capabilities, state().window, config().lane === 'trending');
     const sort = config().sort;
     if (!Object.hasOwn(sorts, sort)) sorts[sort] = reasonLabel(sort);
     part('controls').innerHTML = `<div class="scan-stack">
@@ -153,40 +170,52 @@ function mountDlmm(host: HTMLElement) {
   const clock = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit' });
   function renderHero(value: LpRecord, replyState: unknown) {
     const timestamp = lpNumber(value.asOf);
-    const status = replyState === 'loading' ? 'Memuat' : health.healthy === false && (replyState === 'live' || replyState === 'cache') ?
+    const unsupported = !state().watchlist && lpRecord(value.trending).supported === false;
+    const status = unsupported ? 'N/A' : replyState === 'loading' ? 'Memuat' : health.healthy === false && (replyState === 'live' || replyState === 'cache') ?
       'Pemindai tertunda' : stateLabel(replyState);
     part('hero').innerHTML = `<div class="card scan-banner scan-banner-dlmm">
       <span class="scan-banner-icon">${icons.layers}</span>
       <div><strong>Screening DLMM</strong>
-      <small>${format(value.total)} pool memenuhi filter</small></div>
+      <small>${format(unsupported ? null : value.total)} ${state().watchlist ? 'pool di Watchlist' : 'pool memenuhi filter'}</small></div>
       <button data-scan-refresh class="scan-banner-status" title="Segarkan screening">${status}${timestamp && timestamp > 0 && timestamp < 8.64e12 ? ' · ' + clock.format(timestamp * 1000) + ' WITA' : ''}</button></div>`;
   }
   function rowHtml(row: LpRecord, stale: boolean) {
     const pool = lpRecord(row.pool), metrics = lpRecord(row.metrics);
     const address = pool.address;
     if (typeof address !== 'string' || !scannerAddress.test(address)) return '';
-    const label = pair(pool), period = state().window, display = state().display;
+    const label = pool.name || pool.baseMint ? pair(pool) : mintLabel(address);
+    const period = state().window, display = state().display;
     const avatar = lpRecord(row.token).avatar;
     const ageValue = metrics.tokenAgeSec ?? metrics.poolAgeSec;
-    const change = period === '24h' ? lpNumber(pool.tokenChange24hPct) : null;
+    const change = lpNumber(metrics['tokenPriceChangePct_' + period]);
     const fees = lpRecord(lpRecord(row.fees).pool);
     const fee = fees[display === 'pool-sol' ? 'sol' : 'usd'];
-    const grade = (value: number | null) => value === null || value === 0 ? 'muted' : value < 0 ? 'scan-negative' : 'scan-positive';
+    const grade = (value: number | null) => value === null || Math.abs(value) < .005 ? 'muted' : value < 0 ? 'scan-negative' : 'scan-positive';
+    const excluded = state().watchlist && (row.matches === false || row.outsideCatalog === true);
+    const reasons = Array.isArray(row.excludedBy) ? row.excludedBy.map(key => reasonLabel(String(key))).join(', ') : '';
     const title = `<strong>${escHtml(label)}</strong>`;
     return `<article class="scan-entry">
       <button class="scan-grid scan-row scan-dlmm-grid" data-pool="${address}" data-pair="${escAttr(label)}">
       <span class="scan-pair"><span class="scan-avatar">${escHtml(label.slice(0, 2).toUpperCase())}
           ${typeof avatar === 'string' && /^https:\/\//i.test(avatar) ? `<img src="${escAttr(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
           <span>${title}<small title="${lpNumber(metrics.tokenAgeSec) === null ? 'Umur pool' : 'Umur token'}">${age(ageValue)} · ${format(metrics.holderCount, compact)} holder</small></span></span>
-        <span>${format(metrics['volumeUsd_' + period], usd)}<small>${format(metrics['swapCount_' + period], compact)} TX</small></span>
-        ${display === 'market' ? `<span>${format(metrics.marketCapUsd, usd)}<small class="${grade(change)}">${signed(change)}</small></span>` :
+        <span>${format(metrics['poolVolumeUsd_' + period], usd)}<small>${format(metrics['poolSwapCount_' + period], compact)} TX</small></span>
+        ${display === 'market' ? `<span>${format(metrics.marketCapUsd, usd)}<small class="${grade(change)}" title="Perubahan harga token · ${windows[period]}">${signed(change)}</small></span>` :
           display === 'ratio' ? `<span>${format(metrics.feeTvl24hPct)}${lpNumber(metrics.feeTvl24hPct) === null ? '' : '%'}<small>${format(metrics.tvlUsd, usd)}</small></span>` :
             `<span title="${escAttr(feeSource(fee))}">${feeText(fee)}<small>${escHtml(periodLabel(config().feePeriod))}</small></span>`}
-      </button>${whaleBadges(row.whales, address, stale)}</article>`;
+      </button>${row.pendingWatch === true ? '<div class="scan-badges"><small class="scan-watch-badge">Tersimpan · Menunggu sinkron</small></div>' :
+        excluded ? `<div class="scan-badges"><small class="scan-watch-badge" title="${escAttr(reasons)}">
+        ${row.matches === false ? 'Di luar filter' : 'Di luar katalog'}</small></div>` : ''}
+      ${whaleBadges(row.whales, address, stale)}</article>`;
   }
   function request(view: 'results' | 'whales' | 'watchlist', offset: number) {
     const route = discovery + '/dlmm';
-    const body = { config: { ...config(), ...((state().watchlist && view !== 'results') ? { lane: 'all' } : {}) }, view, offset };
+    const screen = { ...config(), activityWindow: state().window };
+    if (state().watchlist) {
+      screen.lane = 'all';
+      if (screen.sort === 'windowVolume') screen.sort = 'poolVolumeUsd_' + screen.activityWindow;
+    }
+    const body = { config: screen, view, offset };
     const key = JSON.stringify([route, body]);
     return api.query(route, body).then(value => {
       const result = lpRecord(value);
@@ -245,13 +274,20 @@ function mountDlmm(host: HTMLElement) {
     const stale = reply.state === 'stale';
     renderHero(value, reply.state);
     const period = state().window, display = state().display;
+    const trending = !state().watchlist && config().lane === 'trending' ? lpRecord(value.trending) : {};
+    const unsupported = trending.supported === false;
+    const rankings = Object.values(lpRecord(trending.products)).map(lpRecord);
+    const staleRanking = rankings.some(rank => rank.status === 'stale');
     results.innerHTML = `<div class="between scan-result-meta"><small class="muted">${reply.value ?
       format(value.total) + ' hasil' + (rows.length ? ' · ' + format(offset + 1) + '–' + format(offset + rows.length) : '') : 'Hasil N/A'}</small>
       <select data-display aria-label="Metrik tampilan">${choices({ market: 'MC / Harga %', ratio: 'Fee / TVL', 'pool-usd': 'Fee pool · USD', 'pool-sol': 'Fee pool · SOL' }, display)}</select></div>
+      ${staleRanking ? '<small class="muted">Sebagian ranking Trending memakai data terakhir.</small>' : ''}
       <div class="card scan-list"><div class="scan-grid scan-list-head scan-dlmm-grid">
-      <span>Pool / Usia</span><span>Vol / TXs</span><span>${display === 'market' ? 'MC / ' + windows[period] + '%' :
+      <span>Pool / Usia</span><span>Vol / TXs pool</span><span>${display === 'market' ? 'MC / ' + windows[period] + '%' :
         display === 'ratio' ? 'Fee / TVL 24j' : 'Fee LP Pool'}</span></div>
-      ${rows.map(row => rowHtml(row, stale)).join('') || `<p class="empty muted">${reply.value ? 'Tidak ada pool untuk filter ini.' : 'ScreeningLP belum dapat dihubungi.'}</p>`}</div>
+      ${rows.map(row => rowHtml(row, stale)).join('') || `<p class="empty muted">${unsupported ?
+        'Ranking Trending ' + windows[period] + ' belum tersedia.' : reply.value ?
+          state().watchlist ? 'Belum ada pool di Watchlist.' : 'Tidak ada pool untuk filter ini.' : 'ScreeningLP belum dapat dihubungi.'}</p>`}</div>
       ${pages(offset > 0, nextOffset !== null, 'page')}`;
     loadWhales(id);
   }
@@ -266,7 +302,7 @@ function mountDlmm(host: HTMLElement) {
     else if (target.matches('[data-display]')) state().display = target.value as ScreenState['display'];
     else if (target.matches('[data-window]')) {
       state().window = target.value as ScreenState['window'];
-      config().sort = config().sort.replace(/^(volumeUsd|swapCount)_.*$/, '$1_' + target.value);
+      config().sort = config().sort.replace(/^((?:pool|token)(?:VolumeUsd|SwapCount))_.*$/, '$1_' + target.value);
     } else return;
     update();
   };
@@ -296,10 +332,13 @@ function mountDlmm(host: HTMLElement) {
     }
     if (data.lane) {
       state().watchlist = data.lane === 'watchlist';
-      config().lane = state().watchlist ? 'all' : data.lane;
-      state().preset = 'custom';
-      if (data.lane === 'early') { config().sort = 'poolAgeSec'; config().direction = 'asc'; }
-      if (data.lane === 'high-volume') { config().sort = 'volumeUsd_' + state().window; config().direction = 'desc'; }
+      if (!state().watchlist) {
+        config().lane = data.lane;
+        state().preset = 'custom';
+        if (data.lane === 'early') { config().sort = 'poolAgeSec'; config().direction = 'asc'; }
+        else if (data.lane === 'trending') { config().sort = 'windowVolume'; config().direction = 'desc'; }
+        else if (config().sort === 'windowVolume') config().sort = 'poolVolumeUsd_' + state().window;
+      }
       update();
     } else if (data.direction !== undefined) {
       config().direction = config().direction === 'asc' ? 'desc' : 'asc';
@@ -417,15 +456,19 @@ export function openPool(address: string, title: string, initial: ScannerFrame, 
       <label><input type="checkbox" data-chart-log ${options.log ? 'checked' : ''}> Log</label>
       <select data-chart-price aria-label="Satuan harga">${choices(Object.fromEntries(units.map(value =>
         [value, value + (value === quote() ? '' : ' · N/A')])), priceView || quote())}</select>`;
-    const dir = st.direction === 'bullish' ? 'Bullish' : st.direction === 'bearish' ? 'Bearish' : 'N/A';
     const closedBars = chartRows(history, null, indicator().data, frame);
+    const onDemandTrend = indicator().source === 'on_demand_closed_candles';
+    const level = onDemandTrend ? closedBars.at(-1)?.level : null;
+    const direction = onDemandTrend ? level?.side : st.direction;
+    const dir = direction === 'bullish' ? 'Bullish' : direction === 'bearish' ? 'Bearish' : 'N/A';
     const trendNote = closedBars.some(bar => bar.level !== null) ? 'Sinyal terkini N/A' :
       ['retry', 'unavailable', 'stale'].includes(String(candles().status)) ? 'Data indikator belum tersedia' :
-      closedBars.length < (lpNumber(indicator().atrLength) ?? 10) + 1 ? 'Riwayat belum cukup' : 'Indikator belum tersedia';
+      indicator().status === 'insufficient_data' || closedBars.length < (lpNumber(indicator().atrLength) ?? 10) + 1 ?
+        'Riwayat belum cukup' : 'Indikator belum tersedia';
+    const trendLabel = dir === 'N/A' ? 'N/A · ' + trendNote : level ? dir + ' · ' + chartPrice(level.value) + ' ' + quote() :
+      dir + ' · ' + signed(st.levelDistancePct ?? st.distancePct) + (direction === 'bearish' ? ' ke resistance' : ' ke support');
     element('signal').innerHTML = `<span>Supertrend (${format(indicator().atrLength)}, ${format(indicator().multiplier)})</span>
-      <strong class="${st.direction === 'bearish' ? 'scan-negative' : st.direction === 'bullish' ? 'scan-positive' : 'muted'}">${dir === 'N/A' ?
-        'N/A · ' + trendNote :
-        dir + ' · ' + signed(st.levelDistancePct ?? st.distancePct) + (st.direction === 'bearish' ? ' ke resistance' : ' ke support')}</strong>`;
+      <strong class="${direction === 'bearish' ? 'scan-negative' : direction === 'bullish' ? 'scan-positive' : 'muted'}">${escHtml(trendLabel)}</strong>`;
     element('pool-metrics').innerHTML = [
       ['Market cap', format(meta.marketCapUsd, usd)], ['Likuiditas pool', format(meta.activeLiquidityUsd, usd)], ['Holder', format(meta.holderCount)],
     ].map(([label, value]) => `<section class="card"><span class="muted">${label}</span><strong>${value}</strong></section>`).join('');

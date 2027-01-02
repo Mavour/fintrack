@@ -30,7 +30,8 @@ const centerScreen = z.object({
   offset: z.number().int().min(0).max(10000).default(0),
   view: z.enum(['results', 'watchlist', 'whales']),
   config: z.object({
-    lane: z.enum(['all', 'high-volume', 'early', 'low-cap']).optional(),
+    lane: z.enum(['all', 'high-volume', 'early', 'low-cap', 'trending']).optional(),
+    activityWindow: z.enum(['5m', '1h', '6h', '24h']).optional(),
     quote: z.enum(['all', 'SOL', 'USDC', 'USDT']).optional(),
     product: z.enum(['all', 'dlmm', 'dlmm-pro']).optional(),
     sort: z.string().regex(/^\w{1,40}$/).optional(),
@@ -106,16 +107,24 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
     const mode = modeSchema.parse(lpRecord(req.params).mode);
     const body = centerScreen.safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: 'Filter screening tidak valid.' });
-    const { view, offset, config } = body.data;
+    const { view, offset } = body.data;
+    const config = mode === 'dlmm' ? { ...body.data.config, dedup: 'pool' as const } : body.data.config;
     if (mode === 'dlmm' && (config.timeframe || config.nearPct !== undefined || config.trend || config.sort === 'distancePct')) {
       return reply.code(400).send({ error: 'Filter Supertrend khusus Limit Order.' });
     }
+    if (mode === 'limit-order' && (config.activityWindow || config.lane === 'trending' || config.sort === 'windowVolume')) {
+      return reply.code(400).send({ error: 'Trending per periode khusus DLMM.' });
+    }
     const base = center + '/' + mode;
     const key = JSON.stringify(config);
-    return read(JSON.stringify([base, view, offset, key]), async () => {
-      const fetchPage = async (pageOffset: number, limit: number) => {
+    const localWatches = mode === 'dlmm' && view === 'watchlist' ? db.prepare(
+      "SELECT substr(key, 7) FROM lp_alert_state WHERE key LIKE 'watch:%' ORDER BY value DESC, key"
+    ).pluck().all().filter((address): address is string => typeof address === 'string' && scannerAddress.test(address)) : [];
+    return read(JSON.stringify([base, view, offset, key, localWatches]), async () => {
+      const fetchPage = async (pageOffset: number, limit: number, resource = view === 'whales' ? 'whales' : 'results') => {
         const params = new URLSearchParams({ preset, offset: String(pageOffset), limit: String(limit) });
-        const page = await scanner!(base + (view === 'whales' ? '/whales' : '/results'), params, scannerAccount);
+        if (resource === 'watchlist') params.set('applyFilters', 'false');
+        const page = await scanner!(base + '/' + resource, params, scannerAccount);
         if (!Array.isArray(page.data) || typeof page.total !== 'number') throw new Error('Missing LP Center results');
         return page;
       };
@@ -128,6 +137,32 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
         }
         try {
           if (view === 'results') return await fetchPage(offset, 25);
+          if (view === 'watchlist' && mode === 'dlmm') {
+            if (!localWatches.length) return await fetchPage(offset, 25, 'watchlist');
+            const first = await fetchPage(0, 100, 'watchlist');
+            const rows = lpRows(first.data);
+            // A locally saved address can be pending or outside the scanner profile's watch cap.
+            const synced = new Set(rows.map(row => lpRecord(row.pool).address));
+            if (localWatches.every(address => synced.has(address)) && offset + 25 > 100 && Number(first.total) > 100) {
+              return await fetchPage(offset, 25, 'watchlist');
+            }
+            if (localWatches.some(address => !synced.has(address))) {
+              for (let start = 100; start < Number(first.total); start += 100) {
+                for (const row of lpRows((await fetchPage(start, 100, 'watchlist')).data)) {
+                  const address = lpRecord(row.pool).address;
+                  if (synced.has(address)) continue;
+                  synced.add(address);
+                  rows.push(row);
+                }
+              }
+              rows.push(...localWatches.filter(address => !synced.has(address)).map(address => ({
+                pool: { address }, scanner: null, metrics: {}, watchlisted: true, pendingWatch: true,
+              })));
+            }
+            const total = Math.max(rows.length, Number(first.total));
+            return { ...first, data: rows.slice(offset, offset + 25), offset, limit: 25, total,
+              nextOffset: offset + 25 < total ? offset + 25 : null };
+          }
           if (view === 'whales') {
             const [page, profile] = await Promise.all([fetchPage(offset, 25), scanner!('/profile', undefined, scannerAccount).catch(() => null)]);
             return { ...page, watchedPools: profile ? lpRows(lpRecord(profile.profile).watchlist).map(item => item.address) : null };
@@ -168,14 +203,10 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
       const chartLimit = mode === 'limit-order' ? '350' : q.timeframe === '15m' ? '24' : '50';
       const query = new URLSearchParams({ timeframe: q.timeframe, limit: chartLimit });
       if (q.before) query.set('before', String(q.before));
-      const chartQuery = new URLSearchParams(query);
-      // The on-demand reader rounds before - 1 down, then excludes bars closing after that boundary.
-      if (mode === 'dlmm' && q.before) chartQuery.set('before', String(q.before + 1));
       const legacyPool = '/pools/' + address;
-      const [detail, candles, legacy, indicator, health] = await Promise.all([
-        scanner!(pool, undefined, scannerAccount), scanner!(pool + '/chart', chartQuery, scannerAccount),
+      const [detail, candles, legacy, health] = await Promise.all([
+        scanner!(pool, undefined, scannerAccount), scanner!(pool + '/chart', query, scannerAccount),
         q.before ? null : scanner!(legacyPool, query).catch(() => null),
-        mode === 'dlmm' ? scanner!(legacyPool + '/supertrend', query).catch(() => null) : null,
         scanner!(center + '/health').catch(() => null),
       ]);
       const meta = lpRecord(detail.pool);
@@ -186,12 +217,8 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
       const oldPool = lpRecord(legacy?.pool);
       const sameLegacyPool = oldPool.address === address && oldPool.baseMint === meta.baseMint && oldPool.quoteMint === meta.quoteMint;
       const trend = lpRecord(candles.scanner ?? (sameLegacyPool ? legacy?.scanner : null));
-      if (indicator && samePair(indicator)) {
-        const points = new Map(lpRows(indicator.data).map(point => [point.time, point]));
-        candles.data = lpRows(candles.data).map(bar => ({ ...bar, supertrend: points.get(bar.time) ?? null }));
-      }
       return { ...detail, candles, indicator: {
-        atrLength: health?.atrLength, multiplier: health?.atrMultiplier },
+        atrLength: health?.atrLength, multiplier: health?.atrMultiplier, ...lpRecord(candles.supertrend) },
         scanner: trend, trends: sameLegacyPool ? legacy?.trends : null,
         poolChange24hPct: sameLegacyPool ? legacy?.poolChange24hPct : null,
         priceUsd: meta.tokenIndexPriceUsd, usdSource: 'Indeks token' };

@@ -13,7 +13,7 @@ export type ScreenConfig = {
 export const windows = { '5m': '5m', '1h': '1h', '6h': '6h', '24h': '24j' };
 export const presetNames = { 'top-volume': 'Top Volume', 'early-coins': 'Early Coins', 'low-cap': 'Low Cap',
   farming: 'Farming', semua: 'Semua', custom: 'Custom' };
-export const defaultScreen = (): ScreenConfig => ({ sort: 'volumeUsd_1h', direction: 'desc', feePeriod: '24h' });
+export const defaultScreen = (): ScreenConfig => ({ sort: 'poolVolumeUsd_1h', direction: 'desc', feePeriod: '24h' });
 export type AgeUnits = Partial<Record<'tokenAgeSec' | 'poolAgeSec', string>>;
 const ageUnits = { '60': 'menit', '3600': 'jam', '86400': 'hari' };
 
@@ -21,7 +21,7 @@ const groups = ['Dasar', 'Token', 'Holder', 'Pool & Farming'] as const;
 const ranges: Record<string, [number, string, string?]> = {
   tokenAgeSec: [1, 'Umur token'], tokenLiquidityUsd: [1, 'Likuiditas token', 'USD'],
   marketCapUsd: [1, 'Market cap', 'USD'], fdvUsd: [1, 'FDV', 'USD'], athMarketCapUsd: [1, 'ATH market cap', 'USD'],
-  tokenTotalFeesSol: [1, 'Total Fees', 'SOL'], holderCount: [2, 'Holder'], organicScore: [2, 'Skor organik'],
+  tokenTotalFeesSol: [1, 'Total Fees token', 'SOL'], holderCount: [1, 'Holder token'], organicScore: [2, 'Skor organik token'],
   top10Pct: [2, 'Top 10 holder', '%'], devBalancePct: [2, 'Saldo developer', '%'],
   insiderPct: [2, 'Insider', '%'], sniperPct: [2, 'Sniper', '%'], bundlerPct: [2, 'Bundler', '%'],
   poolAgeSec: [3, 'Umur pool'], tvlUsd: [3, 'TVL', 'USD'],
@@ -31,11 +31,12 @@ const ranges: Record<string, [number, string, string?]> = {
   binStepBps: [3, 'Bin step', 'bps'], tickSpacing: [3, 'Tick spacing Pro'],
 };
 for (const [window, period] of Object.entries(windows)) {
-  for (const [key, label, unit] of [
-    ['volumeUsd', 'Volume pool', 'USD'], ['swapCount', 'TXs pool', ''],
-    ['buyCount', 'Beli', 'TXs'], ['sellCount', 'Jual', 'TXs'], ['uniqueTraders', 'Trader unik', ''],
-    ['organicVolumeUsd', 'Volume organik token', 'USD'],
-  ]) ranges[key + '_' + window] = [key === 'organicVolumeUsd' ? 2 : 1, label + ' ' + period, unit];
+  for (const [key, group, label, unit] of [
+    ['tokenVolumeUsd', 1, 'Volume token', 'USD'], ['tokenSwapCount', 1, 'TXs token', ''],
+    ['poolVolumeUsd', 3, 'Volume pool', 'USD'], ['poolSwapCount', 3, 'TXs pool', ''],
+    ['buyCount', 3, 'Beli pool', 'TXs'], ['sellCount', 3, 'Jual pool', 'TXs'], ['uniqueTraders', 3, 'Trader unik pool', ''],
+    ['organicVolumeUsd', 2, 'Volume organik token', 'USD'],
+  ] as const) ranges[key + '_' + window] = [group, label + ' ' + period, unit];
 }
 
 const flags: Record<string, string> = {
@@ -45,19 +46,22 @@ const flags: Record<string, string> = {
   originalAvatar: 'Avatar asli', burned: 'Burnt', devBurned: 'Dev burn', devSoldAll: 'Dev jual semua', devHolding: 'Dev masih pegang',
 };
 export const reasonLabel = (key: string) => ranges[key]?.[1] ?? flags[key] ?? ({
-  outside_catalog: 'Di luar katalog', product: 'Produk', quote: 'Kuotasi', lane: 'Kategori discovery', launchpad: 'Launchpad',
+  outside_catalog: 'Di luar katalog', pool_metadata_unavailable: 'Metadata pool belum tersedia',
+  product: 'Produk', quote: 'Kuotasi', lane: 'Kategori discovery', launchpad: 'Launchpad',
   whale: 'Filter whale', supertrend_unavailable: 'Supertrend N/A', limit_order_capability: 'Dukungan limit order',
   proximity: 'Jarak Supertrend', trend: 'Arah Supertrend',
 } as Record<string, string>)[key] ?? 'Kriteria screening';
 
 const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const options = (value: unknown) => Object.fromEntries(strings(value).map(key => [key, key]));
-export const sortChoices = (capabilities: LpRecord, window: string) => {
+export const sortChoices = (capabilities: LpRecord, window: string, trending: boolean) => {
   const unsupported = strings(capabilities.unavailable);
   const available = strings(capabilities.sorts);
   const known = {
-    ['volumeUsd_' + window]: 'Volume', ['swapCount_' + window]: 'TXs', marketCapUsd: 'Market cap', poolAgeSec: 'Umur pool',
-    tvlUsd: 'TVL', feeTvl24hPct: 'Fee / TVL', holderCount: 'Holder', whaleCount: 'Whale',
+    [trending ? 'windowVolume' : 'poolVolumeUsd_' + window]: 'Volume pool',
+    feeTvl24hPct: 'Fee / TVL 24j', ['poolSwapCount_' + window]: 'TXs pool', tvlUsd: 'TVL pool',
+    ['tokenVolumeUsd_' + window]: 'Volume token', ['tokenSwapCount_' + window]: 'TXs token',
+    marketCapUsd: 'Market cap token', poolAgeSec: 'Umur pool', holderCount: 'Holder token', whaleCount: 'Whale',
   };
   return Object.fromEntries(Object.entries(known).filter(([key]) => (!available.length || available.includes(key)) && !unsupported.includes(key)));
 };
@@ -102,12 +106,13 @@ export function editScreen(config: ScreenConfig, selectedPreset: string, caps: L
         { '': 'Semua', true: 'Ya', false: 'Tidak' }, config.flags?.[key] === undefined ? '' : String(config.flags[key]), canUse(key, 'flags'))).join('')}</div>` : ''}
       ${i === 3 ? renderSelect('feePeriod', 'Periode Fee LP Pool',
         Object.fromEntries(strings(caps.feePeriods).map(period => [period, periodLabel(period)])), config.feePeriod, strings(caps.feePeriods).length > 0) : ''}
+      ${i === 3 ? `<div class="scan-form-grid scan-whale-filter">
+        ${renderSelect('whale', 'Whale pool', { all: 'Semua', favourite: 'Favourite', observed: 'Observed', both: 'Keduanya (OR)' }, config.whale ?? 'all')}
+        <label>Min wallet whale unik<input name="minWhales" data-number inputmode="numeric" placeholder="0" value="${escAttr(config.minWhales ?? '')}"></label>
+      </div>` : ''}
       ${Object.entries(ranges).filter(([, [group]]) => group === i).map(([key, [, label, unit]]) => renderRange(key, label, unit)).join('')}
     </section>`).join('')}
-    <div class="scan-form-grid scan-whale-filter">
-      ${renderSelect('whale', 'Whale', { all: 'Semua', favourite: 'Favourite', observed: 'Observed', both: 'Keduanya (OR)' }, config.whale ?? 'all')}
-      <label>Min wallet whale unik<input name="minWhales" data-number inputmode="numeric" placeholder="0" value="${escAttr(config.minWhales ?? '')}"></label>
-    </div></form>
+    </form>
     <div class="scan-filter-footer"><p role="status" data-filter-status></p><button type="button" data-cancel>Batal</button><button type="button" data-reset>Reset</button>
       <button type="button" data-apply>Terapkan</button></div>`;
   const modal = openModal('Filter DLMM', body, { sheet: true });
@@ -166,7 +171,10 @@ export function editScreen(config: ScreenConfig, selectedPreset: string, caps: L
   }
   updateFees();
   form.oninput = event => {
-    if (!automatic && (event.target as HTMLInputElement).name !== 'preset') select('preset').value = 'custom';
+    if (!automatic && (event.target as HTMLInputElement).name !== 'preset') {
+      select('preset').value = 'custom';
+      report('');
+    }
   };
   form.onchange = event => {
     const name = (event.target as HTMLSelectElement).name;

@@ -144,14 +144,22 @@ it('isolates discovery presets, validates quote history and serves cached result
       expect(query?.get('limit')).toBe('25');
       return { asOf, data: [{ pool: poolMeta, scanner: null }], total: 1 };
     }
+    if (path === '/lp-center/dlmm/watchlist') {
+      expect(query?.get('applyFilters')).toBe('false');
+      const offset = query?.get('offset');
+      expect(offset).toBe(query?.get('limit') === '100' ? '0' : '25');
+      return { asOf, data: [{ pool: poolMeta, matches: false, outsideCatalog: true, excludedBy: ['marketCapUsd'] }], total: offset === '25' ? 26 : 1 };
+    }
     if (path.endsWith('/chart')) {
       const dlmm = path.startsWith('/lp-center/dlmm/');
       const timeframe = query?.get('timeframe');
       const limit = query?.get('limit');
       const accepted = limit === (dlmm ? timeframe === '15m' ? '24' : '50' : '350');
+      const supertrend = dlmm ? { warmedUp: true, value: 9, direction: 'bullish', segment: 1 } : undefined;
       return { ...poolMeta, timeframe, priceUnit: 'quote_per_base',
         status: accepted ? 'ok' : 'unavailable',
-        data: accepted ? [{ time: 3600, open: 10, close: 10, low: 10, high: 10 }] : [],
+        data: accepted ? [{ time: 3600, open: 10, close: 10, low: 10, high: 10, supertrend }] : [],
+        ...(dlmm ? { supertrend: { source: 'on_demand_closed_candles', status: 'ok' } } : {}),
         nextBefore: accepted ? 3600 : null };
     }
     if (path.endsWith('/health')) return { asOf, atrLength: 10, atrMultiplier: 3 };
@@ -162,17 +170,32 @@ it('isolates discovery presets, validates quote history and serves cached result
   const active = vi.spyOn(Date, 'now');
   try {
     const base = '/api/lp-screening/discovery/';
-    const payload = { view: 'results', config: { ranges: { marketCapUsd: { max: 3_000_000 }, poolFeesSol: { min: 30 } } } };
+    const payload = { view: 'results', config: { lane: 'trending', activityWindow: '5m', sort: 'windowVolume', dedup: 'mint',
+      ranges: { marketCapUsd: { max: 3_000_000 }, poolFeesSol: { min: 30 }, poolVolumeUsd_5m: { min: 2000 }, tokenVolumeUsd_5m: { min: 4000 } } } };
     expect((await app.inject({ method: 'POST', url: base + 'dlmm', payload })).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: base + 'dlmm', headers, payload:
       { ...payload, config: { timeframe: '1h' } } })).statusCode).toBe(400);
     const post = (mode: string, payload: object) => app.inject({ method: 'POST', url: base + mode, headers, payload });
     const dlmm = await post('dlmm', payload);
     expect(dlmm.json()).toMatchObject({ state: 'live', value: { total: 1, data: [{ scanner: null }] } });
+    const beforeWatch = scanner.mock.calls.length;
+    const watch = await post('dlmm', { ...payload, view: 'watchlist', offset: 25 });
+    expect(watch.json()).toMatchObject({ state: 'live', value: { total: 26, data: [{ matches: false, outsideCatalog: true }] } });
+    expect(scanner.mock.calls.slice(beforeWatch).map(([route]) => route)).toEqual(['/lp-center/dlmm/watchlist']);
+    const savedPool = '2EaPabotUYRjovx147aeG4ogmBBPtXo3jPs5A6zwW2yC';
+    const saveWatch = db.prepare('INSERT INTO lp_alert_state VALUES (?,?)');
+    saveWatch.run('watch:' + pool, JSON.stringify(now));
+    saveWatch.run('watch:' + savedPool, JSON.stringify(now));
+    const monitored = await post('dlmm', { ...payload, view: 'watchlist' });
+    expect(monitored.json()).toMatchObject({ state: 'live', value: { total: 2, data: [
+      { pool: { address: pool }, outsideCatalog: true },
+      { pool: { address: savedPool }, pendingWatch: true, metrics: {} },
+    ] } });
+    expect((await post('limit-order', payload)).statusCode).toBe(400);
     await post('limit-order', { view: 'results', config: { timeframe: '4h' } });
     const writes = scanner.mock.calls.filter(([route]) => route.includes('/presets/'));
     expect(writes.map(([route, , account, config]) => [route, account, config])).toEqual([
-      ['/lp-center/dlmm/presets/fintrack-discovery', 'fintrack-owner', payload.config],
+      ['/lp-center/dlmm/presets/fintrack-discovery', 'fintrack-owner', { ...payload.config, dedup: 'pool' }],
       ['/lp-center/limit-order/presets/fintrack-discovery', 'fintrack-owner', { timeframe: '4h' }],
     ]);
     for (const [mode, query] of [['dlmm', ''], ['dlmm', '?timeframe=15m&before=7200'], ['limit-order', '?before=7200']]) {
@@ -180,9 +203,13 @@ it('isolates discovery presets, validates quote history and serves cached result
       expect(chart.json()).toMatchObject({ state: 'live', value: {
         candles: { status: 'ok', data: [{ time: 3600 }], nextBefore: 3600 }, scanner: {},
       } });
+      if (mode === 'dlmm') expect(chart.json().value).toMatchObject({
+        candles: { data: [{ supertrend: { warmedUp: true, value: 9 } }] },
+        indicator: { source: 'on_demand_closed_candles' },
+      });
     }
     expect(scanner.mock.calls.find(([route, query]) =>
-      route.endsWith('/chart') && query?.get('timeframe') === '15m')?.[1]?.get('before')).toBe('7201');
+      route.endsWith('/chart') && query?.get('timeframe') === '15m')?.[1]?.get('before')).toBe('7200');
     expect(scanner.mock.calls.find(([route]) =>
       route.includes('/limit-order/') && route.endsWith('/chart'))?.[1]?.get('before')).toBe('7200');
     active.mockReturnValue(Date.now() + 4000);
