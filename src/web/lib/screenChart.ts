@@ -6,7 +6,11 @@ import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSerie
 import { lpNumber, lpRecord, lpRows } from '../../shared/lpCenter.js';
 import { scannerFrameSeconds, type ScannerFrame } from '../../shared/screening.js';
 
-const price = new Intl.NumberFormat('id-ID', { maximumSignificantDigits: 10 });
+const price = new Intl.NumberFormat('id-ID', { maximumSignificantDigits: 15 });
+const normalScale = new Intl.NumberFormat('id-ID', { maximumSignificantDigits: 6 });
+const tinyScale = new Intl.NumberFormat('id-ID', { notation: 'scientific', maximumSignificantDigits: 4 });
+export const scalePrice = (value: number) => value !== 0 && Math.abs(value) < .0001 ?
+  tinyScale.format(value).replace('E', 'e') : normalScale.format(value);
 export const chartPrice = (value: unknown) => {
   const number = lpNumber(value);
   return number === null ? 'N/A' : price.format(number);
@@ -65,7 +69,7 @@ export function mountTradingChart(host: HTMLElement, readout: HTMLElement, older
   const chart = createChart(host, {
     autoSize: true,
     layout: { background: { type: ColorType.Solid, color: token('card') }, textColor: token('muted'), attributionLogo: true },
-    grid: { vertLines: { visible: false }, horzLines: { color: grid, style: LineStyle.Dotted } },
+    grid: { vertLines: { color: grid, style: LineStyle.Dotted }, horzLines: { color: grid, style: LineStyle.Dotted } },
     rightPriceScale: { borderColor: grid, scaleMargins: { top: .08, bottom: .24 } },
     timeScale: { timeVisible: true, secondsVisible: false, borderColor: grid, barSpacing: 3, minBarSpacing: 1,
       tickMarkFormatter },
@@ -73,7 +77,7 @@ export function mountTradingChart(host: HTMLElement, readout: HTMLElement, older
     crosshair: { mode: CrosshairMode.Normal },
     handleScroll: { vertTouchDrag: false },
   });
-  const priceFormat = { type: 'custom' as const, formatter: chartPrice };
+  const priceFormat = { type: 'custom' as const, formatter: scalePrice };
   const candle = chart.addSeries(CandlestickSeries, {
     upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false,
     priceFormat, priceLineVisible: false, lastValueVisible: false,
@@ -154,6 +158,7 @@ export function mountTradingChart(host: HTMLElement, readout: HTMLElement, older
       if (data.length) {
         const shift = first === undefined ? -1 : data.findIndex(bar => bar.time === first);
         if (old && shift >= 0) axis.setVisibleLogicalRange({ from: old.from + shift, to: old.to + shift });
+        else if (data.length <= 8) axis.setVisibleLogicalRange({ from: -1.5, to: Math.max(6, data.length + 1.5) });
         else axis.setVisibleLogicalRange({ from: Math.max(0, data.length - 150), to: data.length + 2 });
       }
       updating = false;

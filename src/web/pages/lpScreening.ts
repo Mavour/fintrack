@@ -1,73 +1,34 @@
 import { lpNumber, lpRecord, lpRows, type LpRecord } from '../../shared/lpCenter.js';
-import { mintLabel, scannerAddress, scannerFrames, type ScannerFrame } from '../../shared/screening.js';
+import { mintLabel, scannerAddress, scannerFrames, scannerFrameSeconds, type ScannerFrame } from '../../shared/screening.js';
 import { icons } from '../components/icons.js';
 import { openModal } from '../components/modal.js';
-import { api, isApiReadPaused } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { escAttr, escHtml } from '../lib/escape.js';
 import { chartRows, chartPrice, mountTradingChart } from '../lib/screenChart.js';
 import { openAlertSettings } from './lpAlerts.js';
-import { choices, defaultScreen, editScreen, periodLabel, reasonLabel, sortChoices, windows, type ScreenConfig, type ScreenMode } from './lpScreenFilters.js';
+import { defaultScreen, editScreen, periodLabel, reasonLabel, sortChoices, windows, type AgeUnits, type ScreenConfig } from './lpScreenFilters.js';
 
-const apiPath = '/api/lp-screening';
-const date = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Makassar' });
-const usd = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', notation: 'compact', maximumFractionDigits: 2 });
-const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 });
-function format(value: unknown, formatter = number) {
-  const n = lpNumber(value);
-  return n === null ? 'N/A' : formatter.format(n);
-}
-function when(value: unknown) {
-  const n = lpNumber(value);
-  return n !== null && n > 0 && n < 8.64e12 ? date.format(n * 1000) + ' WITA' : 'N/A';
-}
-function signed(value: unknown) {
-  const n = lpNumber(value);
-  return n === null ? 'N/A' : `${n > 0 ? '+' : ''}${number.format(n)}%`;
-}
-function unit(pool: LpRecord) { return typeof pool.quoteMint === 'string' ? mintLabel(pool.quoteMint) : 'N/A'; }
-function pair(pool: LpRecord) {
-  if (typeof pool.name === 'string' && pool.name) {
-    const sides = pool.name.split(/\s*[-/]\s*/);
-    return sides.length === 2 && pool.inverted === true ? sides.reverse().join(' / ') : pool.name.replace('/', ' / ');
-  }
-  return typeof pool.baseMint === 'string' ? `${mintLabel(pool.baseMint)} / ${unit(pool)}` : 'Pool';
-}
-function info(entries: [string, string][]) {
-  return `<dl class="lp-center-stats">${entries.map(([label, value]) =>
-    `<div><dt>${escHtml(label)}</dt><dd>${escHtml(value)}</dd></div>`).join('')}</dl>`;
-}
-const button = (name: string, key: string, selected: boolean) =>
-  `<button data-${name}="${escAttr(key)}" aria-pressed="${selected}">${escHtml(key)}</button>`;
-const sourceLabel = (value: unknown) => ({
-  ok: 'Tersedia', empty: 'Kosong', pending: 'Menunggu data', unsupported: 'Tidak didukung',
-  timeout: 'Timeout', auth_error: 'Autentikasi gagal', stale: 'Tertunda', unavailable: 'Tidak tersedia',
-  retry: 'Coba lagi',
-  rate_limited: 'Dibatasi penyedia', not_found: 'Pool tidak ditemukan',
-}[String(value)] ?? '');
-const stateLabel = (state: unknown) => state === 'live' ? 'Live' : state === 'cache' ? 'Cache' : state === 'stale' ? 'Data terakhir' : 'Tidak tersedia';
+import { apiPath, button, choices, compact, format, info, number, pair, read, signed, sourceLabel, stateLabel, unit, usd, when } from './lpScreenView.js';
+import { mountLimitOrder } from './lpLimitScreen.js';
 
-async function read(path: string) {
-  const response = lpRecord(await api.get(path));
-  return isApiReadPaused() && response.value ? { ...response, state: 'stale' } : response;
-}
-
+type ScreenMode = 'dlmm' | 'limit-order';
 type ScreenState = {
   config: ScreenConfig; preset: string; window: keyof typeof windows;
   display: 'market' | 'ratio' | 'pool-usd' | 'pool-sol'; watchlist: boolean;
+  ageUnits?: AgeUnits;
 };
 
 const discovery = apiPath + '/discovery';
-const savedScreen = (mode: ScreenMode) => 'fintrack-screening-v2:' + mode;
-const defaultState = (mode: ScreenMode): ScreenState => ({
-  config: defaultScreen(mode), preset: 'semua', window: '1h', display: 'market', watchlist: false,
+const savedScreen = 'fintrack-screening-v2:dlmm';
+const defaultState = (): ScreenState => ({
+  config: defaultScreen(), preset: 'semua', window: '1h', display: 'market', watchlist: false,
 });
-function restoreScreen(mode: ScreenMode): ScreenState {
+function restoreScreen(): ScreenState {
   try {
-    const saved = JSON.parse(localStorage.getItem(savedScreen(mode)) ?? 'null');
-    if (saved?.config && Object.hasOwn(windows, saved.window)) return { ...defaultState(mode), ...saved };
+    const saved = JSON.parse(localStorage.getItem(savedScreen) ?? 'null');
+    if (saved?.config && Object.hasOwn(windows, saved.window)) return { ...defaultState(), ...saved };
   } catch { /* A previous local preference can be malformed. */ }
-  return defaultState(mode);
+  return defaultState();
 }
 
 function whaleBadges(value: unknown, address: string, stale: boolean) {
@@ -87,10 +48,10 @@ function feeText(value: unknown) {
   return fee.status === 'ok' && lpNumber(fee.value) !== null ?
     (fee.unit === 'USD' ? format(fee.value, usd) : format(fee.value) + ' SOL') : 'N/A';
 }
-function feeSource(value: unknown) {
+function feeSource(value: unknown, includeUnit = true) {
   const fee = lpRecord(value);
   const source = fee.source === 'meteora_product_pools' ? 'Meteora' : fee.scope === 'token_gmgn_total_fees' ? 'GMGN' : 'Sumber N/A';
-  return [source, fee.unit, typeof fee.period === 'string' ? periodLabel(fee.period) : 'Periode N/A',
+  return [source, includeUnit ? fee.unit : '', typeof fee.period === 'string' ? periodLabel(fee.period) : 'Periode N/A',
     fee.equivalent === true ? 'Ekuivalen via Jupiter' : '', fee.status === 'stale' ? 'Tertunda' : ''].filter(Boolean).join(' · ');
 }
 
@@ -106,9 +67,9 @@ function whaleStatus(value: unknown) {
   return value === 'stale' ? 'Tertunda' : value === 'unknown' || !value ? 'Cakupan belum diketahui' :
     value === 'empty' ? 'Belum ada posisi aktif' : value === 'ok' ? 'Tersedia' : 'Tidak tersedia';
 }
-function openWhales(mode: ScreenMode, address: string) {
+function openWhales(address: string) {
   const modal = openModal('Whale di pool', '<div role="status">Memuat Whale Radar…</div>', { sheet: true });
-  void read(discovery + '/' + mode + '/' + address + '/whales').then(reply => {
+  void read(discovery + '/dlmm/' + address + '/whales').then(reply => {
     if (!modal.el.isConnected) return;
     const whales = lpRecord(lpRecord(reply.value).whales);
     modal.el.innerHTML = `<div class="scan-stack"><small class="muted">Whale Radar · ${reply.state === 'stale' ? 'Tertunda' : whaleStatus(whales.status)}
@@ -125,11 +86,34 @@ function openWhales(mode: ScreenMode, address: string) {
 
 export function mountScreening(host: HTMLElement, initialPool?: string, initialFrame?: string, wallet?: string) {
   const deepFrame = scannerFrames.find(key => key === initialFrame);
-  let mode: ScreenMode = initialPool ? 'limit-order' : 'dlmm';
-  const states = { dlmm: restoreScreen('dlmm'), 'limit-order': restoreScreen('limit-order') };
-  const state = () => states[mode];
+  const modeKey = 'fintrack-screening-mode';
+  host.innerHTML = `<section class="scan-stack"><div class="scan-segment scan-mode" aria-label="Mode screening">
+    <button data-mode="dlmm">DLMM</button><button data-mode="limit-order">Limit Order</button></div>
+    <div data-dlmm-screen hidden></div><div data-lo-screen hidden></div></section>`;
+  const dlmm = host.querySelector<HTMLElement>('[data-dlmm-screen]')!;
+  const lo = host.querySelector<HTMLElement>('[data-lo-screen]')!;
+  const tabs = host.querySelectorAll<HTMLButtonElement>('[data-mode]');
+  function select(mode: ScreenMode) {
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.mode === mode));
+    dlmm.hidden = mode !== 'dlmm';
+    lo.hidden = mode !== 'limit-order';
+    if (!dlmm.hidden && !dlmm.childElementCount) mountDlmm(dlmm);
+    if (!lo.hidden && !lo.childElementCount) mountLimitOrder(lo, openPool);
+  }
+  for (const tab of tabs) tab.onclick = () => {
+    const mode = tab.dataset.mode as ScreenMode;
+    localStorage.setItem(modeKey, mode);
+    select(mode);
+  };
+  if (wallet) void api.put(apiPath + '/wallet', { wallet }).catch(() => undefined);
+  select(initialPool || localStorage.getItem(modeKey) === 'limit-order' ? 'limit-order' : 'dlmm');
+  if (initialPool && scannerAddress.test(initialPool)) openPool(initialPool, 'Detail pool', deepFrame ?? '1h');
+}
+
+function mountDlmm(host: HTMLElement) {
+  const preferences = restoreScreen();
+  const state = () => preferences;
   const config = () => state().config;
-  const feeEvidence = new Map<string, number>();
   let capabilities: LpRecord = {}, health: LpRecord = {};
   let offset = 0, nextOffset: number | null = null, serial = 0;
   let whaleOffset = 0, expanded = false;
@@ -138,11 +122,9 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
   const activeCount = () => Object.keys(config().ranges ?? {}).length + Object.keys(config().flags ?? {}).length +
     Number(Boolean(config().quote && config().quote !== 'all')) + Number(Boolean(config().product && config().product !== 'all')) +
     Number(Boolean(config().launchpad)) + Number(Boolean(config().minWhales)) +
-    Number(Boolean(config().whale && config().whale !== 'all')) + Number(config().nearPct !== undefined) +
-    Number(Boolean(config().trend && config().trend !== 'bullish'));
-  const save = () => { try { localStorage.setItem(savedScreen(mode), JSON.stringify(state())); } catch { /* Browser storage is optional. */ } };
+    Number(Boolean(config().whale && config().whale !== 'all'));
+  const save = () => { try { localStorage.setItem(savedScreen, JSON.stringify(state())); } catch { /* Browser storage is optional. */ } };
   host.innerHTML = `<section class="scan-stack scan-discovery">
-    <div class="scan-segment scan-mode" data-modes aria-label="Mode screening"></div>
     <div data-hero></div><div data-controls></div>
     <div class="scan-results" data-results aria-live="polite"></div>
     <section class="card scan-whale-pools" data-whale-pools></section></section>`;
@@ -153,19 +135,15 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     ${next ? `<button data-${type}="next">Berikutnya</button>` : ''}</div>` : '';
   const discoveryViews = { 'high-volume': 'Trending', early: 'Baru', all: 'Semua', watchlist: 'Watchlist' };
   function controls() {
-    const dlmm = mode === 'dlmm';
-    part('modes').innerHTML = `<button data-mode="dlmm" aria-pressed="${dlmm}">DLMM</button>
-      <button data-mode="limit-order" aria-pressed="${!dlmm}">Limit Order</button>`;
     const lane = state().watchlist ? 'watchlist' : config().lane ?? 'all';
-    const sorts = sortChoices(capabilities, mode, state().window);
+    const sorts = sortChoices(capabilities, state().window);
     const sort = config().sort;
     if (!Object.hasOwn(sorts, sort)) sorts[sort] = reasonLabel(sort);
     part('controls').innerHTML = `<div class="scan-stack">
-      ${dlmm ? `<div class="scan-segment scan-lanes" aria-label="Kategori DLMM">${Object.entries(discoveryViews).map(([key, label]) =>
-        `<button data-lane="${key}" aria-pressed="${lane === key}">${label}</button>`).join('')}</div>` : ''}
+      <div class="scan-segment scan-lanes" aria-label="Kategori DLMM">${Object.entries(discoveryViews).map(([key, label]) =>
+        `<button data-lane="${key}" aria-pressed="${lane === key}">${label}</button>`).join('')}</div>
       <div class="scan-toolbar">
-        ${dlmm ? `<select data-window aria-label="Periode volume">${choices(windows, state().window)}</select>` :
-          `<select data-frame aria-label="Timeframe screening">${choices(Object.fromEntries(scannerFrames.map(key => [key, key])), config().timeframe)}</select>`}
+        <select data-window aria-label="Periode volume">${choices(windows, state().window)}</select>
         <select data-sort aria-label="Urutkan">${choices(sorts, sort)}</select>
         <button class="scan-direction" data-direction aria-label="Urutan ${config().direction.toUpperCase()}">${config().direction === 'asc' ? '↑' : '↓'}</button>
         <button class="scan-filter-trigger" data-scan-settings>${icons.filter} Filter${activeCount() ? ' (' + activeCount() + ')' : ''}</button>
@@ -174,21 +152,20 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
   }
   const clock = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit' });
   function renderHero(value: LpRecord, replyState: unknown) {
-    const dlmm = mode === 'dlmm';
     const timestamp = lpNumber(value.asOf);
     const status = replyState === 'loading' ? 'Memuat' : health.healthy === false && (replyState === 'live' || replyState === 'cache') ?
       'Pemindai tertunda' : stateLabel(replyState);
-    part('hero').innerHTML = `<div class="card scan-banner ${dlmm ? 'scan-banner-dlmm' : ''}">
-      <span class="scan-banner-icon">${dlmm ? icons.layers : icons.chart}</span>
-      <div><strong>${dlmm ? 'Screening DLMM' : 'Supertrend · ' + escHtml(config().timeframe ?? '1h')}</strong>
-      <small>${format(value.total)} ${dlmm ? 'pool memenuhi filter' : 'pool dekat level ST'}</small></div>
+    part('hero').innerHTML = `<div class="card scan-banner scan-banner-dlmm">
+      <span class="scan-banner-icon">${icons.layers}</span>
+      <div><strong>Screening DLMM</strong>
+      <small>${format(value.total)} pool memenuhi filter</small></div>
       <button data-scan-refresh class="scan-banner-status" title="Segarkan screening">${status}${timestamp && timestamp > 0 && timestamp < 8.64e12 ? ' · ' + clock.format(timestamp * 1000) + ' WITA' : ''}</button></div>`;
   }
   function rowHtml(row: LpRecord, stale: boolean) {
-    const pool = lpRecord(row.pool), metrics = lpRecord(row.metrics), trend = lpRecord(row.scanner);
+    const pool = lpRecord(row.pool), metrics = lpRecord(row.metrics);
     const address = pool.address;
     if (typeof address !== 'string' || !scannerAddress.test(address)) return '';
-    const label = pair(pool), dlmm = mode === 'dlmm', period = state().window, display = state().display;
+    const label = pair(pool), period = state().window, display = state().display;
     const avatar = lpRecord(row.token).avatar;
     const ageValue = metrics.tokenAgeSec ?? metrics.poolAgeSec;
     const change = period === '24h' ? lpNumber(pool.tokenChange24hPct) : null;
@@ -197,22 +174,18 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     const grade = (value: number | null) => value === null || value === 0 ? 'muted' : value < 0 ? 'scan-negative' : 'scan-positive';
     const title = `<strong>${escHtml(label)}</strong>`;
     return `<article class="scan-entry">
-      <button class="scan-grid scan-row ${dlmm ? 'scan-dlmm-grid' : ''}" data-pool="${address}" data-pair="${escAttr(label)}">
-      ${dlmm ? `<span class="scan-pair"><span class="scan-avatar">${escHtml(label.slice(0, 2).toUpperCase())}
+      <button class="scan-grid scan-row scan-dlmm-grid" data-pool="${address}" data-pair="${escAttr(label)}">
+      <span class="scan-pair"><span class="scan-avatar">${escHtml(label.slice(0, 2).toUpperCase())}
           ${typeof avatar === 'string' && /^https:\/\//i.test(avatar) ? `<img src="${escAttr(avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>
           <span>${title}<small title="${lpNumber(metrics.tokenAgeSec) === null ? 'Umur pool' : 'Umur token'}">${age(ageValue)} · ${format(metrics.holderCount, compact)} holder</small></span></span>
         <span>${format(metrics['volumeUsd_' + period], usd)}<small>${format(metrics['swapCount_' + period], compact)} TX</small></span>
         ${display === 'market' ? `<span>${format(metrics.marketCapUsd, usd)}<small class="${grade(change)}">${signed(change)}</small></span>` :
           display === 'ratio' ? `<span>${format(metrics.feeTvl24hPct)}${lpNumber(metrics.feeTvl24hPct) === null ? '' : '%'}<small>${format(metrics.tvlUsd, usd)}</small></span>` :
-            `<span title="${escAttr(feeSource(fee))}">${feeText(fee)}<small>${escHtml(periodLabel(config().feePeriod))}</small></span>`}` :
-        `<span>${title}<small>${format(metrics.marketCapUsd, usd)} · ${pool.product === 'dlmm-pro' ? 'Pro' : 'DLMM'}</small></span>
-        <span>${chartPrice(trend.support ?? trend.resistance)}<small>${escHtml(unit(pool))} · ${escHtml(config().timeframe ?? '1h')}</small></span>
-        <span><strong class="${trend.validSupport === true ? 'scan-positive' : ''}">${signed(trend.levelDistancePct ?? trend.distancePct)}</strong>
-          <small>${stale || trend.fresh !== true ? 'Tertunda' : format(metrics.tvlUsd, usd)}</small></span>`}
+            `<span title="${escAttr(feeSource(fee))}">${feeText(fee)}<small>${escHtml(periodLabel(config().feePeriod))}</small></span>`}
       </button>${whaleBadges(row.whales, address, stale)}</article>`;
   }
   function request(view: 'results' | 'whales' | 'watchlist', offset: number) {
-    const route = discovery + '/' + mode;
+    const route = discovery + '/dlmm';
     const body = { config: { ...config(), ...((state().watchlist && view !== 'results') ? { lane: 'all' } : {}) }, view, offset };
     const key = JSON.stringify([route, body]);
     return api.query(route, body).then(value => {
@@ -254,7 +227,6 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
   }
   async function load() {
     const id = ++serial;
-    const dlmm = mode === 'dlmm';
     controls();
     renderHero({}, 'loading');
     results.setAttribute('aria-busy', 'true');
@@ -271,37 +243,14 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     currentRows = rows;
     nextOffset = lpNumber(value.nextOffset);
     const stale = reply.state === 'stale';
-    if (!stale) for (const row of rows) {
-      const fees = lpRecord(lpRecord(row.fees).pool);
-      const pool = lpRecord(row.pool);
-      const checkedAt = lpNumber(pool.observedAt);
-      const asOf = lpNumber(value.asOf);
-      if (checkedAt !== null && asOf !== null && checkedAt <= asOf && asOf - checkedAt <= 900) {
-        const sol = lpRecord(fees.sol);
-        const quoteAt = lpNumber(lpRecord(sol.conversion).timestamp);
-        for (const [period, amount] of Object.entries(lpRecord(pool.feesByPeriodUsd))) {
-          if (lpNumber(amount) === null || Number(amount) < 0) continue;
-          feeEvidence.set('poolFeesUsd:' + period, checkedAt + 900);
-          if (sol.status === 'ok' && quoteAt !== null) feeEvidence.set('poolFeesSol:' + period, Math.min(quoteAt + 300, checkedAt + 900));
-        }
-      }
-      for (const [unitKey, metric] of [['usd', 'poolFeesUsd'], ['sol', 'poolFeesSol']]) {
-        const fee = lpRecord(fees[unitKey]);
-        if (fee.status === 'ok' && lpNumber(fee.value) !== null && asOf !== null) {
-          const observedAt = lpNumber(fee.observedAt) ?? asOf;
-          const conversionAt = lpNumber(lpRecord(fee.conversion).timestamp) ?? asOf;
-          feeEvidence.set(metric + ':' + fee.period, unitKey === 'sol' ? Math.min(observedAt + 900, conversionAt + 300) : observedAt + 900);
-        }
-      }
-    }
     renderHero(value, reply.state);
     const period = state().window, display = state().display;
     results.innerHTML = `<div class="between scan-result-meta"><small class="muted">${reply.value ?
       format(value.total) + ' hasil' + (rows.length ? ' · ' + format(offset + 1) + '–' + format(offset + rows.length) : '') : 'Hasil N/A'}</small>
-      ${dlmm ? `<select data-display aria-label="Metrik tampilan">${choices({ market: 'MC / Harga %', ratio: 'Fee / TVL', 'pool-usd': 'Fee pool · USD', 'pool-sol': 'Fee pool · SOL' }, display)}</select>` : ''}</div>
-      <div class="card scan-list"><div class="scan-grid scan-list-head ${dlmm ? 'scan-dlmm-grid' : ''}">
-      ${dlmm ? `<span>Pool / Usia</span><span>Vol / TXs</span><span>${display === 'market' ? 'MC / ' + windows[period] + '%' :
-        display === 'ratio' ? 'Fee / TVL 24j' : 'Fee LP Pool'}</span>` : '<span>Pool / MC</span><span>Support</span><span>Jarak ST</span>'}</div>
+      <select data-display aria-label="Metrik tampilan">${choices({ market: 'MC / Harga %', ratio: 'Fee / TVL', 'pool-usd': 'Fee pool · USD', 'pool-sol': 'Fee pool · SOL' }, display)}</select></div>
+      <div class="card scan-list"><div class="scan-grid scan-list-head scan-dlmm-grid">
+      <span>Pool / Usia</span><span>Vol / TXs</span><span>${display === 'market' ? 'MC / ' + windows[period] + '%' :
+        display === 'ratio' ? 'Fee / TVL 24j' : 'Fee LP Pool'}</span></div>
       ${rows.map(row => rowHtml(row, stale)).join('') || `<p class="empty muted">${reply.value ? 'Tidak ada pool untuk filter ini.' : 'ScreeningLP belum dapat dihubungi.'}</p>`}</div>
       ${pages(offset > 0, nextOffset !== null, 'page')}`;
     loadWhales(id);
@@ -313,8 +262,7 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
   }
   host.onchange = event => {
     const target = event.target as HTMLSelectElement;
-    if (target.matches('[data-frame]')) config().timeframe = target.value;
-    else if (target.matches('[data-sort]')) config().sort = target.value;
+    if (target.matches('[data-sort]')) config().sort = target.value;
     else if (target.matches('[data-display]')) state().display = target.value as ScreenState['display'];
     else if (target.matches('[data-window]')) {
       state().window = target.value as ScreenState['window'];
@@ -330,16 +278,14 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
     if (!target) return;
     const data = target.dataset;
     if (data.pool || data.whale || data.scanSettings !== undefined) target.focus({ preventScroll: true });
-    if (data.pool) return openPool(data.pool, data.pair ?? 'Pool', (config().timeframe ?? '1h') as ScannerFrame, mode,
+    if (data.pool) return openPool(data.pool, data.pair ?? 'Pool', '1h', 'dlmm',
       currentRows.find(row => lpRecord(row.pool).address === data.pool)?.fees);
-    if (data.whale) return openWhales(mode, data.whale);
+    if (data.whale) return openWhales(data.whale);
     if (data.scanSettings !== undefined) {
-      const currentMode = mode;
-      const feeKeys = new Set([...feeEvidence].filter(([, expires]) => expires > Date.now() / 1000).map(([key]) => key));
-      editScreen(mode, config(), state().preset, capabilities, feeKeys, (next, preset) => {
-        if (mode !== currentMode) return;
+      editScreen(config(), state().preset, capabilities, state().ageUnits ?? {}, (next, preset, ageUnits) => {
         state().config = next;
         state().preset = preset;
+        state().ageUnits = ageUnits;
         if (preset !== 'custom') {
           state().watchlist = false;
           state().window = '1h';
@@ -348,12 +294,7 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
       });
       return;
     }
-    if (data.mode) {
-      if (mode === data.mode) return;
-      mode = data.mode as ScreenMode;
-      expanded = false;
-      update();
-    } else if (data.lane) {
+    if (data.lane) {
       state().watchlist = data.lane === 'watchlist';
       config().lane = state().watchlist ? 'all' : data.lane;
       state().preset = 'custom';
@@ -372,12 +313,10 @@ export function mountScreening(host: HTMLElement, initialPool?: string, initialF
       loadWhales(serial);
     } else if (data.scanRefresh !== undefined) void load();
   };
-  if (wallet) void api.put(apiPath + '/wallet', { wallet }).catch(() => undefined);
   void read(discovery + '/capabilities').then(reply => {
     if (host.isConnected) { capabilities = lpRecord(reply.value); controls(); }
   }).catch(() => undefined);
   void load();
-  if (initialPool && scannerAddress.test(initialPool)) openPool(initialPool, 'Detail pool', deepFrame ?? '1h', mode);
 }
 
 export function openPool(address: string, title: string, initial: ScannerFrame, mode: ScreenMode = 'limit-order', rowFees?: unknown) {
@@ -397,18 +336,31 @@ export function openPool(address: string, title: string, initial: ScannerFrame, 
     <div class="lp-center-controls" data-pool-actions></div></section>`, { sheet: true, refresh: () => { extra.clear(); void load(); void loadTab(); } });
   const element = (name: string) => modal.el.querySelector<HTMLElement>(`[data-${name}]`)!;
   const surface = element('candle-surface');
-  const source = discovery + '/' + mode + '/' + address + '/';
+  const source = (mode === 'dlmm' ? discovery + '/dlmm' : apiPath) + '/' + address + '/';
   const chart = mountTradingChart(surface, element('crosshair'), () => void older());
   const dialog = modal.el.closest('dialog')!;
+  dialog.classList.add('scan-detail-dialog');
   dialog.addEventListener('close', () => chart.destroy(), { once: true });
   const candles = () => lpRecord(summary.candles);
   const indicator = () => lpRecord(summary.indicator);
   const signal = () => lpRecord(summary.scanner);
   const quote = () => unit(meta);
+  function quotedPrice(data = chartRows(history, candles().current, indicator().data, frame)) {
+    const st = signal();
+    const price = lpNumber(st.price);
+    const observedAt = lpNumber(st.priceObservedAt);
+    if (price !== null && price > 0 && observedAt !== null && (st.priceFresh === true || st.fresh === true)) {
+      return { value: price, at: observedAt, source: 'Harga pool' };
+    }
+    const bar = data.at(-1);
+    if (bar) return { value: bar.close, at: bar.live ? lpNumber(lpRecord(candles().current).observedAt) ?? bar.time :
+      bar.time + scannerFrameSeconds[frame], source: bar.live ? 'Candle sementara' : 'Close candle' };
+    return { value: null, at: null, source: 'Harga N/A' };
+  }
   const quoteSelected = () => !priceView || priceView === quote();
   function drawChart(preserve = true) {
     const data = chartRows(history, candles().current, indicator().data, frame);
-    chart.set(data, frame, quote(), lpNumber(signal().price) ?? lpNumber(data.at(-1)?.close), options, preserve);
+    chart.set(data, frame, quote(), quotedPrice(data).value, options, preserve);
     surface.classList.toggle('scan-chart-unavailable', !quoteSelected());
     surface.tabIndex = quoteSelected() ? 0 : -1;
     surface.setAttribute('aria-hidden', String(!quoteSelected()));
@@ -444,13 +396,18 @@ export function openPool(address: string, title: string, initial: ScannerFrame, 
     const heading = modal.el.closest('dialog')?.querySelector<HTMLElement>('[data-slot="dialog-title"]');
     if (heading && meta.address) heading.textContent = pair(meta);
     const st = signal();
-    const change = lpNumber(summary.poolChange24hPct ?? meta.tokenChange24hPct);
-    const bar = lpRecord(candles().current ?? history.at(-1));
+    const poolChange = lpNumber(summary.poolChange24hPct);
+    const change = poolChange ?? lpNumber(meta.tokenChange24hPct);
+    const price = quotedPrice();
+    const stale = status === 'stale' || candles().status === 'stale' ||
+      (st.priceFresh === false && price.source !== 'Harga pool') ||
+      (price.at !== null && Date.now() / 1000 - price.at > scannerFrameSeconds[frame] * 2);
     const fee = lpRecord(rowFees ?? summary.fees), poolFee = lpRecord(fee.pool);
-    element('pool-header').innerHTML = `<div class="between wrap"><strong class="scan-hero-price">${chartPrice(st.price ?? bar.close)} <small>${escHtml(quote())}</small></strong>
-      <span class="${change === null ? 'muted' : change < 0 ? 'scan-negative' : 'scan-positive'}">${signed(change)} · 24j</span></div>
+    element('pool-header').innerHTML = `<div class="between wrap"><strong class="scan-hero-price">${chartPrice(price.value)} <small>${escHtml(quote())}</small></strong>
+      <span class="${change === null || Math.abs(change) < .005 ? 'muted' : change < 0 ? 'scan-negative' : 'scan-positive'}">
+      ${signed(change)} · 24j${change === null ? '' : poolChange === null ? ' · Indeks token' : ' · Pool'}</span></div>
       <div class="between wrap muted"><span>${lpNumber(summary.priceUsd) === null ? 'USD N/A' : '≈ $' + chartPrice(summary.priceUsd) + ' · ' + escHtml(summary.usdSource ?? 'Jupiter')}</span>
-      <small>${stateLabel(status)}${st.fresh === false ? ' · Tertunda' : ''} · ${when(st.priceObservedAt ?? bar.time)}</small></div>`;
+      <small>${stale ? 'Tertunda · ' : price.source === 'Harga pool' ? 'Live · ' : ''}${price.source} · ${when(price.at)}</small></div>`;
     element('chart-tools').innerHTML = `${scannerFrames.map(key => button('chart-frame', key, frame === key)).join('')}
       <button data-chart-trend aria-pressed="${options.trend}" title="Supertrend">ST</button>
       <button data-chart-options aria-expanded="${!element('chart-settings').hidden}" aria-label="Pengaturan chart">⚙</button>
@@ -461,17 +418,25 @@ export function openPool(address: string, title: string, initial: ScannerFrame, 
       <select data-chart-price aria-label="Satuan harga">${choices(Object.fromEntries(units.map(value =>
         [value, value + (value === quote() ? '' : ' · N/A')])), priceView || quote())}</select>`;
     const dir = st.direction === 'bullish' ? 'Bullish' : st.direction === 'bearish' ? 'Bearish' : 'N/A';
+    const closedBars = chartRows(history, null, indicator().data, frame);
+    const trendNote = closedBars.some(bar => bar.level !== null) ? 'Sinyal terkini N/A' :
+      ['retry', 'unavailable', 'stale'].includes(String(candles().status)) ? 'Data indikator belum tersedia' :
+      closedBars.length < (lpNumber(indicator().atrLength) ?? 10) + 1 ? 'Riwayat belum cukup' : 'Indikator belum tersedia';
     element('signal').innerHTML = `<span>Supertrend (${format(indicator().atrLength)}, ${format(indicator().multiplier)})</span>
-      <strong class="${st.direction === 'bearish' ? 'scan-negative' : st.direction === 'bullish' ? 'scan-positive' : 'muted'}">${dir === 'N/A' ? dir :
+      <strong class="${st.direction === 'bearish' ? 'scan-negative' : st.direction === 'bullish' ? 'scan-positive' : 'muted'}">${dir === 'N/A' ?
+        'N/A · ' + trendNote :
         dir + ' · ' + signed(st.levelDistancePct ?? st.distancePct) + (st.direction === 'bearish' ? ' ke resistance' : ' ke support')}</strong>`;
     element('pool-metrics').innerHTML = [
       ['Market cap', format(meta.marketCapUsd, usd)], ['Likuiditas pool', format(meta.activeLiquidityUsd, usd)], ['Holder', format(meta.holderCount)],
     ].map(([label, value]) => `<section class="card"><span class="muted">${label}</span><strong>${value}</strong></section>`).join('');
-    element('pool-metrics').innerHTML += `<section class="card scan-fee-detail">${info([
-      ['Total Fees (SOL)', feeText(fee.token) + ' · ' + feeSource(fee.token)],
-      ['Fee LP Pool', feeText(poolFee.usd) + ' · ' + feeSource(poolFee.usd)],
-      ['Fee LP Pool · SOL', feeText(poolFee.sol) + ' · ' + feeSource(poolFee.sol)],
-    ])}</section>`;
+    if (mode === 'dlmm') element('pool-metrics').insertAdjacentHTML('beforeend', `<section class="card scan-fee-detail">
+      ${[['Total Fees token', fee.token], ['Fee LP Pool', poolFee.usd], ['Fee LP Pool · SOL ekuivalen', poolFee.sol]]
+        .map(([label, value]) => {
+          const fee = lpRecord(value);
+          const amount = fee.status === 'ok' ? lpNumber(fee.value) : null;
+          return `<div><small>${escHtml(label)}</small><strong>${format(amount)}${amount !== null && fee.unit ? ' ' + escHtml(fee.unit) : ''}</strong>
+            <small>${escHtml(feeSource(fee, false))}</small></div>`;
+        }).join('')}</section>`);
     element('detail-tabs').innerHTML = ['Aktivitas', 'Holder', ...(mode === 'limit-order' ? ['Supertrend'] : [])].map(key => button('detail-tab', key, tab === key)).join('');
     element('pool-actions').innerHTML = `<button data-watch aria-pressed="${watch}">${watch ? '✓ Dipantau' : '☆ Pantau'}</button><button data-create-alert>Buat alert</button>
       ${['dlmm', 'dlmm-pro'].includes(String(meta.product)) ? `<a href="https://app.meteora.ag/${meta.product}/${address}" target="_blank" rel="noopener noreferrer">Buka di Meteora ↗</a>` : ''}`;
@@ -492,7 +457,7 @@ export function openPool(address: string, title: string, initial: ScannerFrame, 
         <div class="between muted"><small>${format(row.buyCount)} beli</small><small>${format(row.sellCount)} jual</small></div>
         ${info([['Trader unik', format(row.uniqueTraders)], ['Swap', format(row.swapCount)], ['Volume organik', format(row.organicVolumeUsd, usd)],
           ['Skor organik', scope === 'token' ? format(data.tokenOrganicScore) : 'N/A']])}
-        <small class="muted">${escHtml([sourceLabel(scope === 'pool' ? row.status : data.tokenStatus), sourceLabel(scope === 'pool' ? row.upstreamStatus : data.tokenUpstreamStatus)].filter(Boolean).join(' · '))}</small>
+        <small class="muted">${escHtml([...new Set([sourceLabel(scope === 'pool' ? row.status : data.tokenStatus), sourceLabel(scope === 'pool' ? row.upstreamStatus : data.tokenUpstreamStatus)].filter(Boolean))].join(' · '))}</small>
         <small class="muted">${scope === 'pool' ? 'Meteora · Pool · ' + when(row.windowEndAt ?? row.observedAt) : 'Jupiter · Token · ' +
           when(typeof data.tokenUpdatedAt === 'string' ? Date.parse(data.tokenUpdatedAt) / 1000 : null)}</small></div>`;
     } else if (tab === 'Holder') {

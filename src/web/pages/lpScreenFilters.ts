@@ -1,31 +1,30 @@
 import { lpRecord, type LpRecord } from '../../shared/lpCenter.js';
-import { scannerFrames } from '../../shared/screening.js';
 import { openModal } from '../components/modal.js';
-import { escAttr, escHtml } from '../lib/escape.js';
+import { escAttr } from '../lib/escape.js';
 import { readNumber } from '../lib/numericInput.js';
+import { choices } from './lpScreenView.js';
 
-export type ScreenMode = 'dlmm' | 'limit-order';
 export type Bounds = { min?: number; max?: number };
 export type ScreenConfig = {
   lane?: string; quote?: string; product?: string; sort: string; direction: string; launchpad?: string;
-  feePeriod: string; whale?: string; minWhales?: number; timeframe?: string; nearPct?: number; trend?: string;
+  feePeriod: string; whale?: string; minWhales?: number;
   ranges?: Record<string, Bounds>; flags?: Record<string, boolean>;
 };
 export const windows = { '5m': '5m', '1h': '1h', '6h': '6h', '24h': '24j' };
 export const presetNames = { 'top-volume': 'Top Volume', 'early-coins': 'Early Coins', 'low-cap': 'Low Cap',
   farming: 'Farming', semua: 'Semua', custom: 'Custom' };
-export const defaultScreen = (mode: ScreenMode): ScreenConfig => mode === 'dlmm' ?
-  { sort: 'volumeUsd_1h', direction: 'desc', feePeriod: '24h' } :
-  { timeframe: '1h', sort: 'distancePct', direction: 'asc', feePeriod: '24h' };
+export const defaultScreen = (): ScreenConfig => ({ sort: 'volumeUsd_1h', direction: 'desc', feePeriod: '24h' });
+export type AgeUnits = Partial<Record<'tokenAgeSec' | 'poolAgeSec', string>>;
+const ageUnits = { '60': 'menit', '3600': 'jam', '86400': 'hari' };
 
 const groups = ['Dasar', 'Token', 'Holder', 'Pool & Farming'] as const;
 const ranges: Record<string, [number, string, string?]> = {
-  tokenAgeSec: [1, 'Umur token', 'detik'], tokenLiquidityUsd: [1, 'Likuiditas token', 'USD'],
+  tokenAgeSec: [1, 'Umur token'], tokenLiquidityUsd: [1, 'Likuiditas token', 'USD'],
   marketCapUsd: [1, 'Market cap', 'USD'], fdvUsd: [1, 'FDV', 'USD'], athMarketCapUsd: [1, 'ATH market cap', 'USD'],
   tokenTotalFeesSol: [1, 'Total Fees', 'SOL'], holderCount: [2, 'Holder'], organicScore: [2, 'Skor organik'],
   top10Pct: [2, 'Top 10 holder', '%'], devBalancePct: [2, 'Saldo developer', '%'],
   insiderPct: [2, 'Insider', '%'], sniperPct: [2, 'Sniper', '%'], bundlerPct: [2, 'Bundler', '%'],
-  poolAgeSec: [3, 'Umur pool', 'detik'], tvlUsd: [3, 'TVL', 'USD'],
+  poolAgeSec: [3, 'Umur pool'], tvlUsd: [3, 'TVL', 'USD'],
   activeLiquidityUsd: [3, 'Likuiditas aktif pool', 'USD'], feeTvl24hPct: [3, 'Fee / TVL 24j', '%'],
   poolFeesSol: [3, 'Fee LP Pool', 'SOL'], poolFeesUsd: [3, 'Fee LP Pool', 'USD'],
   baseFeePct: [3, 'Fee dasar', '%'], dynamicFeePct: [3, 'Fee dinamis', '%'], totalFeePct: [3, 'Tarif total Pro', '%'],
@@ -51,43 +50,43 @@ export const reasonLabel = (key: string) => ranges[key]?.[1] ?? flags[key] ?? ({
   proximity: 'Jarak Supertrend', trend: 'Arah Supertrend',
 } as Record<string, string>)[key] ?? 'Kriteria screening';
 
-export const choices = (values: Record<string, string>, selected: unknown) => Object.entries(values).map(([key, label]) =>
-  `<option value="${escAttr(key)}" ${key === selected ? 'selected' : ''}>${escHtml(label)}</option>`).join('');
 const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const options = (value: unknown) => Object.fromEntries(strings(value).map(key => [key, key]));
-export const sortChoices = (capabilities: LpRecord, mode: ScreenMode, window: string) => {
+export const sortChoices = (capabilities: LpRecord, window: string) => {
   const unsupported = strings(capabilities.unavailable);
   const available = strings(capabilities.sorts);
   const known = {
     ['volumeUsd_' + window]: 'Volume', ['swapCount_' + window]: 'TXs', marketCapUsd: 'Market cap', poolAgeSec: 'Umur pool',
     tvlUsd: 'TVL', feeTvl24hPct: 'Fee / TVL', holderCount: 'Holder', whaleCount: 'Whale',
   };
-  const sorts = mode === 'dlmm' ? known : { distancePct: 'Jarak ST', ...known };
-  return Object.fromEntries(Object.entries(sorts).filter(([key]) => (!available.length || available.includes(key)) && !unsupported.includes(key)));
+  return Object.fromEntries(Object.entries(known).filter(([key]) => (!available.length || available.includes(key)) && !unsupported.includes(key)));
 };
 
-export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPreset: string, caps: LpRecord, measured: Set<string>,
-  apply: (config: ScreenConfig, preset: string) => void) {
+export function editScreen(config: ScreenConfig, selectedPreset: string, caps: LpRecord, savedAgeUnits: AgeUnits,
+  apply: (config: ScreenConfig, preset: string, ageUnits: AgeUnits) => void) {
   const unavailable = strings(caps.unavailable);
-  const feeKey = (key: string, period: unknown) => key + ':' + period;
-  const canUse = (key: string, family: 'ranges' | 'flags', period = config.feePeriod) =>
-    strings(caps[family]).includes(key) && !unavailable.includes(key) &&
-    (!/^poolFees/.test(key) || measured.has(feeKey(key, period)));
+  const canUse = (key: string, family: 'ranges' | 'flags') => strings(caps[family]).includes(key) && !unavailable.includes(key);
+  const isAge = (key: string): key is keyof AgeUnits => key === 'tokenAgeSec' || key === 'poolAgeSec';
+  const ageUnit = (key: keyof AgeUnits) => Object.hasOwn(ageUnits, savedAgeUnits[key] ?? '') ? savedAgeUnits[key]! : '3600';
   const renderRange = (key: string, label: string, unit?: string) => {
     const fee = key === 'poolFeesUsd' || key === 'poolFeesSol';
     const enabled = canUse(key, 'ranges');
     const range = enabled ? config.ranges?.[key] : undefined;
-    const note = key === 'tokenTotalFeesSol' ? 'GMGN · Token · Periode N/A' :
+    const note = key === 'tokenTotalFeesSol' ? enabled ? 'GMGN · Cakupan token' : 'GMGN · Total fee token belum terverifikasi oleh ScreeningLP' :
       fee ? 'Meteora · LP & maker · ' + (key === 'poolFeesSol' ? 'Ekuivalen SOL via Jupiter' : 'USD') : '';
-    return `<fieldset class="scan-range" data-metric="${key}" ${enabled ? '' : 'disabled'}><legend>${label}${unit ? ' · ' + unit : ''}
+    const scale = isAge(key) ? Number(ageUnit(key)) : 1;
+    return `<fieldset class="scan-range" data-metric="${key}" ${enabled ? '' : 'disabled'}><legend>
+        <span class="scan-range-title"><span>${label}${unit ? ' · ' + unit : ''}</span>
+        ${isAge(key) ? `<select class="scan-age-unit" name="${key}:unit" aria-label="Satuan ${label.toLowerCase()}" ${enabled ? '' : 'disabled'}>
+          ${choices(ageUnits, ageUnit(key))}</select>` : ''}</span>
         <small>${note}${!enabled ? (note ? ' · ' : '') + 'Tidak tersedia' : ''}</small></legend>
       <div class="scan-range-inputs">${[['min', 'Min'], ['max', 'Maks']].map(([bound, name]) =>
         `<label>${name}<input name="${key}:${bound}" aria-label="${label} ${name}" data-number="decimal" inputmode="decimal"
-          placeholder="${key === 'tokenTotalFeesSol' && enabled && bound === 'min' ? '30' : '—'}" value="${escAttr(range?.[bound as keyof Bounds] ?? '')}"></label>`).join('')}</div></fieldset>`;
+          placeholder="${key === 'tokenTotalFeesSol' && enabled && bound === 'min' ? '30' : '—'}" value="${range?.[bound as keyof Bounds] !== undefined ? escAttr(range[bound as keyof Bounds]! / scale) : ''}"></label>`).join('')}</div></fieldset>`;
   };
   const renderSelect = (name: string, label: string, values: Record<string, string>, selected: unknown, enabled = true) =>
     `<label>${label}<select name="${name}" ${enabled ? '' : 'disabled'}>${enabled ? choices(values, selected) : '<option>Tidak tersedia</option>'}</select></label>`;
-  const presets = strings(lpRecord(caps.presets)[mode]);
+  const presets = strings(lpRecord(caps.presets).dlmm);
   const availablePresets = Object.fromEntries(Object.entries(presetNames).filter(([key]) =>
     key === 'custom' || key === 'semua' || presets.includes(key)));
   const body = `<form class="scan-filter-form">
@@ -99,20 +98,19 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
         ${renderSelect('quote', 'Kuotasi', { all: 'Semua', ...options(caps.quote) }, config.quote ?? 'all', strings(caps.quote).length > 0)}
         ${renderSelect('product', 'Produk', { all: 'Semua', ...options(caps.product) }, config.product ?? 'all', strings(caps.product).length > 0)}
         <label>Launchpad<input name="launchpad" maxlength="80" value="${escAttr(config.launchpad ?? '')}"></label>
-        ${mode === 'limit-order' ? `${renderSelect('trend', 'Arah Supertrend', { bullish: 'Bullish', bearish: 'Bearish', all: 'Semua' }, config.trend ?? 'bullish')}
-          <label>Jarak maks. ST · %<input name="nearPct" data-number="decimal" inputmode="decimal" placeholder="5" value="${escAttr(config.nearPct ?? '')}"></label>` : ''}
       </div><div class="scan-form-grid">${Object.entries(flags).map(([key, label]) => renderSelect('flag:' + key, label,
         { '': 'Semua', true: 'Ya', false: 'Tidak' }, config.flags?.[key] === undefined ? '' : String(config.flags[key]), canUse(key, 'flags'))).join('')}</div>` : ''}
-      ${i === 3 ? renderSelect('feePeriod', 'Periode Fee LP Pool', options(caps.feePeriods), config.feePeriod, strings(caps.feePeriods).length > 0) : ''}
+      ${i === 3 ? renderSelect('feePeriod', 'Periode Fee LP Pool',
+        Object.fromEntries(strings(caps.feePeriods).map(period => [period, periodLabel(period)])), config.feePeriod, strings(caps.feePeriods).length > 0) : ''}
       ${Object.entries(ranges).filter(([, [group]]) => group === i).map(([key, [, label, unit]]) => renderRange(key, label, unit)).join('')}
     </section>`).join('')}
     <div class="scan-form-grid scan-whale-filter">
       ${renderSelect('whale', 'Whale', { all: 'Semua', favourite: 'Favourite', observed: 'Observed', both: 'Keduanya (OR)' }, config.whale ?? 'all')}
       <label>Min wallet whale unik<input name="minWhales" data-number inputmode="numeric" placeholder="0" value="${escAttr(config.minWhales ?? '')}"></label>
-    </div><p role="status" data-filter-status></p></form>
-    <div class="scan-filter-footer"><button type="button" data-cancel>Batal</button><button type="button" data-reset>Reset</button>
+    </div></form>
+    <div class="scan-filter-footer"><p role="status" data-filter-status></p><button type="button" data-cancel>Batal</button><button type="button" data-reset>Reset</button>
       <button type="button" data-apply>Terapkan</button></div>`;
-  const modal = openModal(mode === 'dlmm' ? 'Filter DLMM' : 'Filter Limit Order', body, { sheet: true });
+  const modal = openModal('Filter DLMM', body, { sheet: true });
   const panel = modal.el.closest<HTMLElement>('.modal')!;
   panel.classList.add('scan-filter-sheet');
   const footer = modal.el.querySelector<HTMLElement>('.scan-filter-footer')!;
@@ -120,7 +118,7 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
   footer.querySelector<HTMLButtonElement>('[data-cancel]')!.onclick = modal.close;
   const form = modal.el.querySelector<HTMLFormElement>('form')!;
   const select = (name: string) => form.elements.namedItem(name) as HTMLSelectElement;
-  const report = (message: string) => { form.querySelector('[data-filter-status]')!.textContent = message; };
+  const report = (message: string) => { footer.querySelector('[data-filter-status]')!.textContent = message; };
   modal.el.onclick = event => {
     const group = (event.target as Element).closest<HTMLButtonElement>('[data-filter-group]')?.dataset.filterGroup;
     if (group === undefined) return;
@@ -132,12 +130,11 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
   let configBase = config;
   let automatic = false;
   const displayNumber = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 20 });
-  function setPreset(preset: string, changePeriod = true) {
+  function setPreset(preset: string) {
     automatic = true;
     form.reset();
-    const defaults = defaultScreen(mode);
-    configBase = { ...defaults, ...(changePeriod ? {} : { feePeriod: config.feePeriod }) };
-    if (preset === 'top-volume' && mode === 'dlmm') configBase.lane = 'high-volume';
+    configBase = defaultScreen();
+    if (preset === 'top-volume') configBase.lane = 'high-volume';
     if (preset === 'early-coins') Object.assign(configBase, { lane: 'early', sort: 'poolAgeSec', direction: 'asc' });
     if (preset === 'low-cap') configBase.lane = 'low-cap';
     if (preset === 'farming') configBase.sort = 'feeTvl24hPct';
@@ -146,6 +143,7 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
       const name = control.name;
       control.value = control instanceof HTMLSelectElement ? control.options[0]?.value ?? '' : '';
       if (name === 'feePeriod' && !control.disabled) control.value = configBase.feePeriod;
+      if (name.endsWith(':unit')) control.value = '3600';
     }
     select('preset').value = preset;
     updateFees();
@@ -158,9 +156,11 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
     const period = select('feePeriod').disabled ? configBase.feePeriod : select('feePeriod').value;
     for (const key of ['poolFeesUsd', 'poolFeesSol']) {
       const fieldset = form.querySelector<HTMLFieldSetElement>('[data-metric="' + key + '"]')!;
-      fieldset.disabled = !canUse(key, 'ranges', period);
-      const source = key === 'poolFeesSol' ? 'Meteora · Ekuivalen SOL via Jupiter' : 'Meteora · LP & maker';
-      fieldset.querySelector('small')!.textContent = source + ' · ' + periodLabel(period) + (fieldset.disabled ? ' · Tidak tersedia' : '');
+      fieldset.disabled = !canUse(key, 'ranges') || !period || period === 'lifetime';
+      const sol = key === 'poolFeesSol';
+      fieldset.querySelector('.scan-range-title > span')!.textContent = 'Fee LP pool ' + periodLabel(period) + (sol ? ' (SOL ekuivalen)' : ' (USD)');
+      fieldset.querySelector('small')!.textContent = (sol ? 'Meteora · LP & maker · Konversi Jupiter' : 'Meteora · LP & maker') +
+        (fieldset.disabled ? ' · Tidak tersedia' : ' · Pool tanpa fee terukur tidak lolos saat filter aktif');
       if (fieldset.disabled) fieldset.querySelectorAll('input').forEach(input => { input.value = ''; });
     }
   }
@@ -178,6 +178,7 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
   form.onsubmit = event => {
     event.preventDefault();
     const next: ScreenConfig = { ...configBase, ranges: {}, flags: {} };
+    const units: AgeUnits = { tokenAgeSec: select('tokenAgeSec:unit').value, poolAgeSec: select('poolAgeSec:unit').value };
     const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select');
     const number = (input: HTMLInputElement, max = 1e15) => {
       const n = readNumber(input);
@@ -192,17 +193,17 @@ export function editScreen(mode: ScreenMode, config: ScreenConfig, selectedPrese
         if (control instanceof HTMLSelectElement) {
           if (key === 'flag') {
             if (value) next.flags![bound] = value === 'true';
-          } else if (key === 'quote' || key === 'product' || key === 'whale' || key === 'feePeriod' || key === 'trend') next[key] = value;
+          } else if (key === 'quote' || key === 'product' || key === 'whale' || key === 'feePeriod') next[key] = value;
         } else if (bound && value) {
-          (next.ranges![key] ??= {})[bound as keyof Bounds] = number(control);
+          const scale = isAge(key) ? Number(units[key]) : 1;
+          (next.ranges![key] ??= {})[bound as keyof Bounds] = number(control, 1e15 / scale) * scale;
         } else if (key === 'minWhales') next.minWhales = value ? number(control, 10000) : 0;
-        else if (key === 'nearPct') next.nearPct = value ? number(control, 25) : undefined;
         else if (key === 'launchpad') next.launchpad = value || undefined;
       }
       for (const [key, { min, max }] of Object.entries(next.ranges!)) {
         if (min !== undefined && max !== undefined && min > max) throw new Error('Min harus ≤ maks · ' + reasonLabel(key));
       }
-      apply(next, select('preset').value);
+      apply(next, select('preset').value, units);
       modal.close();
     } catch (error) { report((error as Error).message); }
   };

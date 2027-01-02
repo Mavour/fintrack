@@ -209,7 +209,7 @@ export function registerScreeningRoutes(app: FastifyInstance, db: Database.Datab
       params.set('filter', 'near');
       params.set('limit', '1');
       params.set('offset', '0');
-      const nearTotal = q.filter === 'near' ? results.total : await scanner!('/results', params).then(x => x.total, () => null);
+      const nearTotal = q.filter === 'near' ? results.total : await scanner!('/results', params, scannerAccount).then(x => x.total, () => null);
       return { ...results, nearTotal };
     });
   });

@@ -9,7 +9,8 @@ import { runMigrations } from '../src/server/db/database.js';
 import { alertDefaults } from '../src/shared/lpAlerts.js';
 import { consumeScannerEvents, orderSignals, pnlSignals, rangeSignals, sourceHealth } from '../src/server/services/lpAlertSignals.js';
 import { alertSettings, drainPush, queueAlert, readAlertState } from '../src/server/services/lpAlertStore.js';
-import { chartRows, trendRuns } from '../src/web/lib/screenChart.js';
+import { chartRows, scalePrice, trendRuns } from '../src/web/lib/screenChart.js';
+import { signed } from '../src/web/pages/lpScreenView.js';
 import { scannerClient } from '../src/server/providers/screening.js';
 import { registerScreeningRoutes } from '../src/server/routes/screening.js';
 import { createSession, setPasswordHash } from '../src/server/routes/auth.js';
@@ -206,6 +207,13 @@ it('plots only confirmed matching segments and leaves gaps and flips open', () =
   expect(runs.map(run => [run.side, run.data.map(point => point.time)])).toEqual([
     ['bullish', [300, 600]], ['bearish', [900]], ['bearish', [1500]],
   ]);
+});
+
+it('compresses tiny prices on the axis and renders rounded zero as neutral', () => {
+  expect(scalePrice(.000003956545613)).toBe('3,957e-6');
+  expect(scalePrice(1017.6829)).toBe('1.017,68');
+  expect(signed(-0.001)).toBe('0%');
+  expect(signed(18646.81)).toBe('+18.646,81%');
 });
 
 it('emits one grace-qualified source incident and one recovery across database reopen', () => {

@@ -1180,7 +1180,7 @@ table.data td { padding-top: 16px; padding-bottom: 16px; }
 .scan-row small { color: var(--muted); display: block; }
 .scan-positive { color: var(--green); }
 .scan-negative { color: var(--red); }
-.scan-chart-card { padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.scan-chart-card { padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .scan-chart-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) repeat(3, minmax(32px, .85fr)); gap: 3px; }
 .scan-chart-tools button { min-width: 0; min-height: 40px; padding: 0; font-size: 12px; }
 .scan-chart-tools button[aria-pressed="true"] { color: var(--primary-dark); background: var(--primary-soft); border-color: var(--primary); }
@@ -1757,36 +1757,55 @@ body.login-full { background: var(--bg); color: var(--text); }
 .scan-row small.scan-negative { color: var(--red); }
 .scan-filter-sheet .modal-header { margin-bottom: 8px; }
 .scan-filter-sheet .modal-header button { height: 44px; min-height: 44px; width: 44px; }
-.scan-filter-form, .scan-filter-panel:not([hidden]) { display: grid; gap: 10px; min-width: 0; }
-.scan-filter-form label { font-size: 12px; min-width: 0; }
+.scan-filter-form, .scan-filter-panel:not([hidden]) { display: grid; gap: 8px; min-width: 0; }
+.scan-filter-form label { font-size: 12px; min-width: 0; margin-top: 0; }
 .scan-filter-form :is(input, select) { width: 100%; min-width: 0; min-height: 44px; padding: 4px 6px; }
 .scan-filter-tabs button { font-size: 12px; }
 .scan-filter-form .scan-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .scan-preset label { display: grid; grid-template-columns: 1fr minmax(0, 1fr); align-items: center; }
-.scan-range { display: grid; position: relative; grid-template-columns: repeat(2, minmax(0, 1fr));
-  border: 0; padding: 0; min-width: 0; margin: 0; }
-.scan-range legend { padding: 0; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
-.scan-range legend small { display: block; color: var(--muted); }
+.scan-range { display: block; border: 0; padding: 0; min-width: 0; margin: 0; }
+.scan-range legend { width: 100%; padding: 0 0 3px; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
+.scan-range legend small:not(:empty) { display: block; color: var(--muted); }
 .scan-range-inputs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .scan-range-inputs label { display: grid; gap: 2px; color: var(--muted); }
+.scan-range-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.scan-filter-form .scan-age-unit { width: auto; min-width: 82px; }
 .scan-filter-sheet :disabled { opacity: .65; }
 .scan-whale-filter { padding-top: 8px; border-top: 1px solid var(--border); }
-.scan-filter-form [data-filter-status]:empty { display: none; }
-.scan-filter-form [data-filter-status] { color: var(--red); margin: 0; }
+.scan-filter-footer [data-filter-status]:empty { display: none; }
+.scan-filter-footer [data-filter-status] { grid-column: 1 / -1; color: var(--red); margin: 0; }
 .scan-filter-footer { flex: none; display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 5px;
   padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border); }
 .scan-filter-footer button { min-height: 44px; padding-inline: 5px; }
-.scan-fee-detail { grid-column: 1 / -1; }
-.scan-chart-unavailable { visibility: hidden; }
+.scan-fee-detail { grid-column: 1 / -1; display: grid; gap: 8px; }
+.scan-fee-detail > div + div { border-top: 1px solid var(--border); padding-top: 8px; }
+.scan-fee-detail small { display: block; color: var(--muted); }
+.scan-fee-detail strong { margin: 2px 0; font-variant-numeric: tabular-nums; }
+.scan-detail-dialog .modal-scroll, .scan-filter-sheet .modal-scroll {
+  margin-block: 0; padding-block: 1px 8px; scrollbar-gutter: auto;
+}
+.scan-detail-dialog .modal-header { margin-bottom: 8px; }
+.scan-detail-dialog { overflow: hidden; }
+.scan-detail-dialog [data-candle-surface] { width: 100%; contain: inline-size; }
+.scan-context > span { white-space: nowrap; }
+.scan-chart-unavailable { visibility: hidden; height: 0 !important; }
 .scan-chart-tools button { min-height: 44px; }
 [data-chart-settings] label { min-height: 44px; flex: 0 0 auto; gap: 6px; white-space: nowrap; font-size: 13px; padding-inline: 4px; }
+.scan-detail-dialog [data-chart-settings] label { display: flex; margin-top: 0; }
 [data-chart-settings] input[type="checkbox"] { appearance: auto; width: 16px; height: 16px; min-height: 0;
   padding: 0; margin: 0; flex: 0 0 16px; accent-color: var(--primary); }
 [data-chart-settings] select { min-width: 0; max-width: 100%; padding-inline: 6px; }
+.scan-limit .scan-list { padding: 0; }
+.scan-lo-hero { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.scan-lo-hero strong, .scan-lo-hero small { display: block; }
+.scan-lo-hero strong { font-size: 21px; color: var(--primary-dark); margin-block: 3px; }
+.scan-lo-hero small { color: var(--muted); }
+.scan-lo-sort { display: grid; align-items: end; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+.scan-lo-sort label { display: grid; gap: 3px; }
+.scan-lo-sort :is(select, button) { min-height: 44px; padding-inline: 6px; }
+.scan-lo-sort .scan-filter-trigger { display: flex; align-items: center; gap: 3px; border-color: var(--primary); }
+.scan-lo-sort .scan-filter-trigger svg { width: 15px; height: 15px; }
 @media (min-width: 375px) {
-  .scan-range-inputs { grid-column: 2 / -1; }
-  .scan-range { grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); }
-  .scan-range legend { float: left; padding-right: 6px; align-self: center; }
   .scan-dlmm-grid .scan-pair { grid-template-columns: 36px minmax(0, 1fr); }
   .scan-avatar { width: 36px; height: 36px; }
 }
